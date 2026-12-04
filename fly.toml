@@ -1,0 +1,38 @@
+# Fly.io config for United TFI. App names are global: change `app` if "united-tfi" is taken,
+# and update BASE_URL to match.
+app = "united-tfi"
+primary_region = "bom"   # Mumbai, closest to most Telugu-speaking fans
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  PORT = "8080"
+  BASE_URL = "https://united-tfi.fly.dev"
+  TRUST_PROXY = "1"
+  DATABASE_PATH = "/data/united-tfi.db"
+  # PUBLIC_LAUNCH = "1"   # uncomment when you want search engines to index the site
+
+# SQLite lives on this volume; it survives deploys and restarts.
+[mounts]
+  source = "utfi_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1   # one machine only: SQLite + in-memory rate limits are single-instance
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

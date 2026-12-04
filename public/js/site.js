@@ -1,0 +1,351 @@
+// United TFI client: 3D scroll, ticker, rooms (chat), daily poll, directory search, moderation.
+(() => {
+  'use strict';
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+  const easeOut = (t) => 1 - Math.pow(1 - t, 3);
+  const reduceMQ = matchMedia('(prefers-reduced-motion: reduce)');
+  const el = (tag, attrs = {}, ...kids) => {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') n.className = v; else if (k === 'text') n.textContent = v;
+      else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+    return n;
+  };
+
+  async function api(path, opts = {}) {
+    const init = { credentials: 'same-origin', headers: { 'X-UTFI': '1' }, ...opts };
+    if (opts.json !== undefined) { init.method = init.method || 'POST'; init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.json); }
+    if (opts.token) init.headers.Authorization = `Bearer ${opts.token}`;
+    let res;
+    try { res = await fetch(path, init); } catch { throw Object.assign(new Error('Network trouble. Check your connection and retry.'), { status: 0 }); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status}).`), { status: res.status, data });
+    return data;
+  }
+
+  /* ================= 3D scroll choreography ================= */
+  function initScroll() {
+    const opening = $('.opening'), ensemble = $('.ensemble'), reveals = $$('.reveal');
+    if (!opening && !reveals.length) return;
+    const visible = new Set();
+    const io = new IntersectionObserver((es) => es.forEach(e => e.isIntersecting ? visible.add(e.target) : visible.delete(e.target)), { rootMargin: '20% 0px' });
+    reveals.forEach(r => io.observe(r));
+    let ticking = false;
+    function frame() {
+      ticking = false;
+      if (reduceMQ.matches) return;
+      const vh = innerHeight;
+      if (opening) {
+        const r = opening.getBoundingClientRect();
+        opening.style.setProperty('--s', clamp(-r.top / (r.height * 0.75)).toFixed(3));
+      }
+      for (const sec of visible) {
+        const r = sec.getBoundingClientRect();
+        const p = clamp((vh - r.top) / (vh + r.height));
+        const e = easeOut(clamp((vh - r.top) / (vh * 0.8)));
+        const t = easeOut(clamp((vh - r.top - vh * 0.22) / (vh * 0.55)));
+        const x = clamp(-r.top / (r.height * 0.9));
+        sec.style.setProperty('--p', p.toFixed(3));
+        sec.style.setProperty('--e', e.toFixed(3));
+        sec.style.setProperty('--t', t.toFixed(3));
+        sec.style.setProperty('--x', x.toFixed(3));
+      }
+    }
+    const req = () => { if (!ticking) { ticking = true; requestAnimationFrame(frame); } };
+    addEventListener('scroll', req, { passive: true });
+    addEventListener('resize', req);
+    reduceMQ.addEventListener?.('change', () => {
+      if (reduceMQ.matches) [opening, ...reveals].forEach(n => n && ['--s', '--p', '--e', '--t', '--x'].forEach(v => n.style.removeProperty(v)));
+      req();
+    });
+    // reveal sections start "unrevealed" only when we can animate them
+    if (!reduceMQ.matches) reveals.forEach(s => { const r = s.getBoundingClientRect(); if (r.top > innerHeight) { s.style.setProperty('--e', 0); s.style.setProperty('--t', 0); } });
+    frame();
+    // gentle pointer tilt on the ensemble poster
+    if (ensemble && opening && matchMedia('(pointer: fine)').matches) {
+      opening.addEventListener('pointermove', (ev) => {
+        if (reduceMQ.matches) return;
+        const r = opening.getBoundingClientRect();
+        ensemble.style.setProperty('--mx', ((ev.clientX - r.left) / r.width * 2 - 1).toFixed(3));
+        ensemble.style.setProperty('--my', ((ev.clientY - r.top) / r.height * 2 - 1).toFixed(3));
+      });
+      opening.addEventListener('pointerleave', () => { ensemble.style.setProperty('--mx', 0); ensemble.style.setProperty('--my', 0); });
+    }
+  }
+
+  /* ================= ticker ================= */
+  function initTicker() {
+    const t = $('.ticker'); if (!t) return;
+    const btn = $('.ticker-toggle', t);
+    btn.addEventListener('click', () => {
+      const paused = t.classList.toggle('paused');
+      btn.setAttribute('aria-pressed', String(paused));
+      btn.textContent = paused ? 'Play' : 'Pause';
+    });
+  }
+
+  /* ================= share ================= */
+  function initShare() {
+    $$('[data-copy]').forEach(b => b.addEventListener('click', async () => {
+      const msg = b.parentElement.querySelector('.copy-msg');
+      try { await navigator.clipboard.writeText(b.dataset.copy); msg.textContent = 'Link copied.'; }
+      catch { msg.textContent = b.dataset.copy; }
+      setTimeout(() => { msg.textContent = ''; }, 4000);
+    }));
+  }
+
+  /* ================= directory search ================= */
+  function initSearch() {
+    const input = $('#club-search'); if (!input) return;
+    const items = $$('[data-filter] li'), empty = $('.dir-empty');
+    input.addEventListener('input', () => {
+      const q = input.value.trim().toLowerCase();
+      let shown = 0;
+      items.forEach(li => { const ok = !q || li.dataset.text.includes(q); li.hidden = !ok; shown += ok; });
+      empty.hidden = shown > 0;
+    });
+  }
+
+  /* ================= fight picker ================= */
+  function initPicker() {
+    const f = $('.pick-form'); if (!f) return;
+    f.addEventListener('submit', (e) => {
+      const a = f.a.value, b = f.b.value, msg = $('.form-msg', f);
+      msg.className = 'form-msg err';
+      if (!a || !b) { e.preventDefault(); msg.textContent = 'Pick a hero for both corners.'; return; }
+      if (a === b) { e.preventDefault(); msg.textContent = 'A hero can’t fight their own club. Pick two different heroes.'; return; }
+    });
+  }
+
+  /* ================= rooms ================= */
+  const fmtAbs = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
+  function ago(ts) {
+    const s = Math.round((Date.now() - ts) / 1000);
+    if (s < 45) return 'just now';
+    if (s < 3600) return `${Math.round(s / 60)}m ago`;
+    if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+    return fmtAbs.format(ts);
+  }
+  const TELUGU = /[ఀ-౿]/;
+
+  function initRoom(root) {
+    const key = root.dataset.room;
+    const sides = root.dataset.sides ? JSON.parse(root.dataset.sides) : null;
+    const sideName = Object.fromEntries((sides || []).map(s => [s.slug, s.name]));
+    const sideStyle = {};
+    (sides || []).forEach(s => { const c = $(`.corner-pick input[value="${CSS.escape(s.slug)}"]`, root)?.closest('label'); if (c) sideStyle[s.slug] = c.getAttribute('style'); });
+    const feed = $('.feed', root), state = $('.feed-state', root), form = $('.composer', root);
+    const ta = form.body, count = $('.count', form), msg = $('.form-msg', form), submit = $('button[type=submit]', form);
+    const replying = $('.replying', form);
+    const draftKey = `utfi:draft:${key}`;
+    let replyTo = null, sig = '', timer = null, failures = 0, me = null, openPanel = null;
+
+    // keep unfinished drafts across polls and reloads
+    ta.value = sessionStorage.getItem(draftKey) || '';
+    const updateCount = () => { const n = [...ta.value].length; count.textContent = `${n}/${ta.maxLength}`; count.classList.toggle('over', n > ta.maxLength); };
+    ta.addEventListener('input', () => { sessionStorage.setItem(draftKey, ta.value); updateCount(); });
+    updateCount();
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) form.requestSubmit(); });
+
+    // alias
+    const aliasB = $('[data-alias]', form);
+    const showAlias = (a) => { me = a; aliasB.textContent = a || 'a random fan name (assigned on your first post)'; };
+    api('/api/me').then(d => showAlias(d.alias)).catch(() => showAlias(null));
+    $('[data-edit-alias]', form).addEventListener('click', (e) => {
+      const wrap = e.target.closest('.alias');
+      if (wrap.querySelector('input')) return;
+      const input = el('input', { type: 'text', maxlength: 24, minlength: 2, value: me || '', 'aria-label': 'Your fan name' });
+      const save = el('button', { type: 'button', class: 'btn ghost', text: 'Save' });
+      const row = el('span', { class: 'alias-edit' }, input, ' ', save);
+      wrap.append(row); input.focus();
+      const done = async () => {
+        try { const d = await api('/api/me', { json: { alias: input.value } }); showAlias(d.alias); row.remove(); setMsg('Name updated. New posts will use it.'); }
+        catch (err) { setMsg(err.message, true); }
+      };
+      save.addEventListener('click', done);
+      input.addEventListener('keydown', (k) => { if (k.key === 'Enter') { k.preventDefault(); done(); } if (k.key === 'Escape') row.remove(); });
+    });
+
+    function setMsg(text, err = false) { msg.textContent = text; msg.className = `form-msg${err ? ' err' : ''}`; }
+    function setReply(m) {
+      replyTo = m;
+      replying.hidden = !m;
+      if (m) { $('b', replying).textContent = m.alias; ta.focus(); }
+    }
+    $('.cancel-reply', form).addEventListener('click', () => setReply(null));
+
+    function renderMsg(m) {
+      const li = el('li', { class: `msg${m.mine ? ' mine' : ''}${m.removed ? ' removed' : ''}`, 'data-id': m.id });
+      if (m.removed) {
+        li.append(el('p', { class: 'body', text: m.removed === 'moderator' ? 'This message was removed by a moderator.' : 'This message was deleted by its author.' }));
+        return li;
+      }
+      const meta = el('div', { class: 'meta' },
+        el('b', { text: m.alias }),
+        m.mine ? el('span', { class: 'you', text: 'you' }) : null,
+        m.side ? el('span', { class: 'badge', style: sideStyle[m.side] || '', text: `Backing ${sideName[m.side] || m.side}` }) : null,
+        el('time', { datetime: new Date(m.createdAt).toISOString(), title: fmtAbs.format(m.createdAt) + ' IST', text: ago(m.createdAt) }),
+      );
+      const body = el('p', { class: 'body', text: m.body, lang: TELUGU.test(m.body) ? 'te' : null });
+      const actions = el('div', { class: 'msg-actions' },
+        el('button', { type: 'button', class: 'link', text: 'Reply', onclick: () => setReply(m) }),
+        m.mine
+          ? el('button', { type: 'button', class: 'link', text: 'Delete', onclick: (e) => confirmDelete(e.target, m) })
+          : el('button', { type: 'button', class: 'link', text: 'Report', onclick: (e) => reportPanel(e.target, m) }),
+      );
+      li.append(meta, body, actions);
+      return li;
+    }
+
+    function confirmDelete(btn, m) {
+      const box = el('span', { class: 'inline-confirm' }, 'Delete for everyone? ',
+        el('button', { type: 'button', class: 'link', text: 'Yes, delete', onclick: async () => {
+          try { await api(`/api/messages/${m.id}`, { method: 'DELETE' }); setMsg('Deleted.'); load(); }
+          catch (err) { setMsg(err.message, true); }
+        } }), ' ',
+        el('button', { type: 'button', class: 'link', text: 'Keep', onclick: () => { box.replaceWith(btn); openPanel = null; } }));
+      btn.replaceWith(box); openPanel = m.id;
+    }
+
+    function reportPanel(btn, m) {
+      const sel = el('select', { 'aria-label': 'Reason for report' },
+        ...['Personal attack or harassment', 'Hate or slur', 'Spoiler outside the Spoiler Room', 'Spam', 'Personal information', 'Something else'].map(r => el('option', { value: r, text: r })));
+      const box = el('span', { class: 'inline-confirm' }, sel, ' ',
+        el('button', { type: 'button', class: 'link', text: 'Send report', onclick: async () => {
+          try { await api(`/api/messages/${m.id}/report`, { json: { reason: sel.value } }); box.replaceWith(el('span', { text: 'Reported. Thanks — a moderator will review it.' })); openPanel = null; }
+          catch (err) { setMsg(err.message, true); }
+        } }), ' ',
+        el('button', { type: 'button', class: 'link', text: 'Cancel', onclick: () => { box.replaceWith(btn); openPanel = null; } }));
+      btn.replaceWith(box); openPanel = m.id; sel.focus();
+    }
+
+    function render(messages) {
+      const s = JSON.stringify(messages);
+      if (s === sig) { feed.querySelectorAll('time').forEach(t => { t.textContent = ago(Date.parse(t.dateTime)); }); return; }
+      if (openPanel != null) return; // don't yank an open delete/report panel; next poll will refresh
+      sig = s;
+      const tops = messages.filter(m => !m.parentId);
+      const kids = new Map();
+      messages.filter(m => m.parentId).forEach(m => { if (!kids.has(m.parentId)) kids.set(m.parentId, []); kids.get(m.parentId).push(m); });
+      const frag = document.createDocumentFragment();
+      for (const m of tops) {
+        const li = renderMsg(m);
+        const ch = kids.get(m.id);
+        if (ch) li.append(el('ol', { class: 'replies', 'aria-label': `Replies to ${m.alias || 'removed message'}` }, ch.map(renderMsg)));
+        frag.append(li);
+      }
+      feed.replaceChildren(frag);
+      state.replaceChildren();
+      if (!tops.length) state.append(el('span', { text: sides ? 'No one has thrown the first punchline yet. Pick a corner and open the fight.' : 'The room is quiet. Start the conversation — your take goes first.' }));
+    }
+
+    async function load() {
+      clearTimeout(timer);
+      try {
+        const d = await api(`/api/messages?room=${encodeURIComponent(key)}`);
+        failures = 0;
+        if (d.me && !me) showAlias(d.me);
+        render(d.messages);
+      } catch (err) {
+        failures++;
+        if (!sig) {
+          state.replaceChildren(el('span', { text: `Couldn’t load the conversation. ${err.message}` }), el('button', { type: 'button', class: 'btn ghost', text: 'Retry', onclick: () => { state.replaceChildren(el('span', { class: 'spinner' }), ' Loading…'); load(); } }));
+        } else if (failures === 2) {
+          setMsg('Connection hiccup — new messages may be delayed. Retrying…', true);
+        }
+      }
+      schedule();
+    }
+    function schedule() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      timer = setTimeout(load, Math.min(4000 * Math.pow(2, Math.max(0, failures - 1)), 30000));
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); else clearTimeout(timer); });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const body = ta.value.trim();
+      const side = sides ? form.side.value : undefined;
+      if (!body) { setMsg('Write something first.', true); ta.focus(); return; }
+      if ([...body].length > ta.maxLength) { setMsg(`Keep it under ${ta.maxLength} characters.`, true); return; }
+      if (sides && !side) { setMsg('Pick your corner before posting.', true); $('.corners input', form).focus(); return; }
+      submit.disabled = true; submit.textContent = 'Posting…'; setMsg('');
+      try {
+        await api('/api/messages', { json: { room: key, body, side, parentId: replyTo ? replyTo.id : undefined } });
+        ta.value = ''; sessionStorage.removeItem(draftKey); updateCount(); setReply(null);
+        setMsg('Posted.');
+        if (!me) api('/api/me').then(d => showAlias(d.alias));
+        await load();
+        feed.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: reduceMQ.matches ? 'auto' : 'smooth' });
+      } catch (err) {
+        setMsg(err.message, true); // draft stays in the box
+      } finally {
+        submit.disabled = false; submit.textContent = 'Post';
+      }
+    });
+
+    load();
+  }
+
+  /* ================= daily poll ================= */
+  function initPoll() {
+    const form = $('.poll'); if (!form) return;
+    const msg = $('.poll-msg', form), heading = $('#daily-h');
+    let key = form.dataset.poll;
+    function paint(p) {
+      key = p.key; form.dataset.poll = p.key; heading.textContent = p.question;
+      const total = p.counts.reduce((a, b) => a + b, 0);
+      $$('.poll-opt', form).forEach((b, i) => {
+        $('.poll-label', b).textContent = p.options[i];
+        const n = p.counts[i] || 0, pct = total ? Math.round(n / total * 100) : 0;
+        b.style.setProperty('--w', `${pct}%`);
+        $('.poll-count', b).textContent = total ? `${pct}% · ${n} vote${n === 1 ? '' : 's'}` : '0 votes';
+        b.setAttribute('aria-pressed', String(p.mine === i));
+        b.setAttribute('aria-label', `${p.options[i]}: ${n} vote${n === 1 ? '' : 's'}${p.mine === i ? ', your pick' : ''}`);
+      });
+      msg.textContent = p.mine == null ? `${total} fan${total === 1 ? '' : 's'} voted so far. Tap to vote.` : `${total} fan${total === 1 ? '' : 's'} voted. You can switch sides until midnight IST.`;
+    }
+    $$('.poll-opt', form).forEach(b => b.addEventListener('click', async () => {
+      try { paint(await api('/api/poll', { json: { key, choice: Number(b.dataset.choice) } })); }
+      catch (err) { if (err.data?.poll) paint(err.data.poll); msg.textContent = err.message; }
+    }));
+    api('/api/poll').then(paint).catch(err => { msg.textContent = `Couldn’t load totals: ${err.message}`; });
+  }
+
+  /* ================= moderation ================= */
+  function initMod() {
+    const login = $('.mod-login'); if (!login) return;
+    const list = $('.mod-list'), msg = $('.mod .form-msg');
+    let token = sessionStorage.getItem('utfi:mod') || '';
+    async function refresh() {
+      try {
+        const { reports } = await api('/api/mod/reports', { token });
+        sessionStorage.setItem('utfi:mod', token);
+        login.hidden = true;
+        msg.textContent = reports.length ? `${reports.length} open report${reports.length === 1 ? '' : 's'}.` : 'Queue is clear.';
+        const seen = new Set();
+        list.replaceChildren(...reports.filter(r => !seen.has(r.message_id) && seen.add(r.message_id)).map(r => el('li', {},
+          el('p', { class: 'meta' }, el('b', { text: r.alias }), ` in ${r.room} · ${r.open_count} report(s) · latest reason: ${r.reason}`),
+          el('p', { class: 'body', text: r.body }),
+          r.deleted_at ? el('p', { text: '(already deleted by author)' }) : null,
+          el('div', { class: 'actions' },
+            el('button', { class: 'btn', type: 'button', text: 'Hide message', onclick: () => act(r.message_id, 'hide') }),
+            el('button', { class: 'btn ghost', type: 'button', text: 'Dismiss', onclick: () => act(r.message_id, 'dismiss') })))));
+      } catch (err) { login.hidden = false; msg.textContent = err.message; }
+    }
+    async function act(id, action) { try { await api(`/api/mod/messages/${id}`, { json: { action }, token }); refresh(); } catch (e) { msg.textContent = e.message; } }
+    login.addEventListener('submit', (e) => { e.preventDefault(); token = login.token.value; refresh(); });
+    if (token) refresh();
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    initScroll(); initTicker(); initShare(); initSearch(); initPicker(); initPoll(); initMod();
+    $$('.room').forEach(initRoom);
+  });
+})();

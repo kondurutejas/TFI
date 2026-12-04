@@ -1,0 +1,21 @@
+{
+  "name": "united-tfi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "United TFI \u2014 a fan community for the Telugu Film Industry.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "migrate": "node --no-warnings scripts/migrate.js",
+    "start": "node --no-warnings src/server.js",
+    "dev": "node --no-warnings --watch src/server.js",
+    "test": "node --no-warnings --test test/*.test.js",
+    "fetch-photos": "node --no-warnings scripts/fetch-photos.js"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "express": "^5.1.0"
+  }
+}
