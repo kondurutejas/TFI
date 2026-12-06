@@ -11,6 +11,7 @@
 - **Daily Battle.** A new poll every day at midnight IST. One vote per fan, changeable until the day ends.
 - **Adda rooms.** A spoiler-free Cinema Adda and a separate Spoiler Room.
 - **Private owner workspace.** Cloudflare Access authenticates the owner. Inside the site, fans get a random alias (e.g. `WhistleFan42`) they can rename. Only a hash of the session cookie is stored.
+- **Fan accounts (optional).** A full-screen sign-in / sign-up at `/signin` and `/signup` with six hero posters to pick your favourite, email + password, Google and X. Accounts keep one fan identity across devices; signing up keeps the posts and votes you made as a guest. Profiles live at `/u/<handle>` (stats, recent posts, clubs) and `/settings` covers profile, email and password, connected accounts, preferences, sign-out and account deletion. Passwords are hashed with scrypt and only session hashes are stored.
 - **Moderation.** Fans can delete their own posts or report others. Moderators review reports at `/mod`.
 - **Social previews.** Each club and fight generates its own PNG share card.
 
@@ -58,6 +59,10 @@ Private routes require all three Access settings in every environment.
 | `ACCESS_OWNER_SUB` | required | Exact stable subject from the owner’s verified application token |
 | `TRUST_PROXY` | *(unset)* | Set to `1` behind exactly one proxy (e.g. Fly.io) so rate limits use the real client IP |
 | `NODE_ENV` | *(unset)* | `production` enables secure cookies, HSTS and aggregate request metrics |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | *(unset)* | Turns on “Continue with Google”. Redirect URI: `$BASE_URL/auth/google/callback` |
+| `X_CLIENT_ID` / `X_CLIENT_SECRET` | *(unset)* | Turns on “Continue with X”. OAuth 2.0 app with scopes `users.read tweet.read`. Redirect URI: `$BASE_URL/auth/x/callback` |
+
+Until the Google or X keys are set, those buttons send fans back to the sign-in screen with a note to use email instead.
 
 ## Project structure
 
@@ -65,6 +70,7 @@ Private routes require all three Access settings in every environment.
 src/
   server.js        Express app: routes, API, security headers
   views.js         HTML templates for every page
+  accounts.js      Sign up / sign in, Google and X OAuth, sessions, profile and settings APIs
   db.js            SQLite connection and migration runner
   rooms.js         Room keys and validation (clubs, fights, adda)
   ratelimit.js     In-memory sliding-window rate limiter

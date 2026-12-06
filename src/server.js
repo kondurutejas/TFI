@@ -10,6 +10,7 @@ import { portraitSvg } from './portrait.js';
 import { preview } from './preview.js';
 import { ownerAccess } from './access.js';
 import * as V from './views.js';
+import { mountAccounts, publicUser, providers } from './accounts.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROD = process.env.NODE_ENV === 'production';
@@ -29,6 +30,18 @@ export function createApp(db = openDb(), accessOptions) {
     fan: db.prepare('SELECT id, alias FROM fans WHERE id = ?'),
     addFan: db.prepare('INSERT INTO fans (id, alias, created_at) VALUES (?, ?, ?)'),
     setAlias: db.prepare('UPDATE fans SET alias = ? WHERE id = ?'),
+    fanOwned: db.prepare('SELECT id FROM users WHERE fan_id = ?'),
+    setUserName: db.prepare('UPDATE users SET display_name = ? WHERE id = ?'),
+    userByHandle: db.prepare('SELECT * FROM users WHERE handle = ?'),
+    stats: db.prepare(`SELECT
+        (SELECT COUNT(*) FROM messages WHERE fan_id = ?1 AND deleted_at IS NULL AND hidden_at IS NULL) AS posts,
+        (SELECT COUNT(*) FROM messages WHERE fan_id = ?1 AND parent_id IS NOT NULL AND deleted_at IS NULL AND hidden_at IS NULL) AS replies,
+        (SELECT COUNT(DISTINCT room) FROM messages WHERE fan_id = ?1 AND room LIKE 'fight:%' AND deleted_at IS NULL) AS fights,
+        (SELECT COUNT(*) FROM votes WHERE fan_id = ?1) AS votes`),
+    clubsOf: db.prepare(`SELECT substr(room, 6) AS slug, COUNT(*) AS n FROM messages
+                         WHERE fan_id = ? AND room LIKE 'club:%' AND deleted_at IS NULL AND hidden_at IS NULL GROUP BY room ORDER BY n DESC LIMIT 8`),
+    recentOf: db.prepare(`SELECT id, room, body, side, parent_id, created_at FROM messages
+                          WHERE fan_id = ? AND deleted_at IS NULL AND hidden_at IS NULL ORDER BY id DESC LIMIT 10`),
     list: db.prepare(`SELECT id, fan_id, alias, body, side, parent_id, created_at, deleted_at, hidden_at
                       FROM messages WHERE room = ? ORDER BY id DESC LIMIT 200`),
     msg: db.prepare('SELECT * FROM messages WHERE id = ?'),
@@ -106,10 +119,14 @@ export function createApp(db = openDb(), accessOptions) {
     const m = /(?:^|;\s*)utfi_sid=([A-Za-z0-9_-]{43})(?:;|$)/.exec(req.headers.cookie || '');
     return m ? m[1] : null;
   }
-  /** Looks up the fan; creates one (and sets the cookie) only when `create` is true. */
+  /** Looks up the fan; creates one (and sets the cookie) only when `create` is true.
+   *  A signed-in account always speaks as its own fan identity. A guest cookie whose identity
+   *  was claimed by an account no longer grants it, so signing out really signs out. */
   function fan(req, res, create) {
+    const u = res.locals.user;
+    if (u) return { id: u.fan_id, alias: u.display_name };
     const token = readCookie(req);
-    if (token) {
+    if (token && !q.fanOwned.get(hash(token))) {
       const f = q.fan.get(hash(token));
       if (f) return f;
       if (!create) return null;
@@ -144,7 +161,7 @@ export function createApp(db = openDb(), accessOptions) {
 
   api.get('/me', (req, res) => {
     const f = fan(req, res, false);
-    res.json({ alias: f?.alias || null });
+    res.json({ alias: f?.alias || null, account: res.locals.user ? res.locals.user.handle : null });
   });
 
   api.post('/me', (req, res) => {
@@ -154,6 +171,7 @@ export function createApp(db = openDb(), accessOptions) {
     const r = hit(`alias:${ip(req)}`, 5, 3600_000); if (!r.ok) return limited(res, r);
     const f = fan(req, res, true);
     q.setAlias.run(alias, f.id);
+    if (res.locals.user) q.setUserName.run(alias, res.locals.user.id);
     res.json({ alias });
   });
 
@@ -298,6 +316,8 @@ export function createApp(db = openDb(), accessOptions) {
     res.json({ ok: true });
   });
 
+  mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip });
+
   app.use('/api', api);
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
@@ -328,7 +348,7 @@ export function createApp(db = openDb(), accessOptions) {
   });
 
   /* ---------- pages ---------- */
-  const page = (res, { status = 200, ...o }) => res.status(status).type('html').send(String(V.layout({ base: BASE_URL, ...o })));
+  const page = (res, { status = 200, ...o }) => res.status(status).type('html').send(String(V.layout({ base: BASE_URL, user: res.locals.user, ...o })));
 
   let homeDate, homeBody;
   app.get('/', (req, res) => {
@@ -382,6 +402,41 @@ export function createApp(db = openDb(), accessOptions) {
   app.get('/adda/:slug', (req, res, next) => {
     const r = ADDA_ROOMS.find(x => x.slug === req.params.slug); if (!r) return next();
     page(res, { title: `${r.name} — United TFI`, path: `/adda/${r.slug}`, description: r.question, body: V.adda({ r, base: BASE_URL }), bodyClass: 'adda' });
+  });
+
+  /* ---------- accounts: sign in / sign up, profile, settings ---------- */
+  const authPage = (mode) => (req, res) => {
+    if (res.locals.user) return res.redirect(303, '/profile');
+    page(res, {
+      title: mode === 'signup' ? 'Join United TFI' : 'Sign in — United TFI', path: `/${mode}`, bare: true, bodyClass: 'auth',
+      description: 'Sign in or create your United TFI fan account.',
+      body: V.authPage({ mode, error: String(req.query.error || ''), next: String(req.query.next || '') }),
+    });
+  };
+  app.get('/signin', authPage('signin'));
+  app.get('/signup', authPage('signup'));
+  app.get('/login', (req, res) => res.redirect(301, '/signin'));
+  app.get('/join', (req, res) => res.redirect(301, '/signup'));
+
+  const profileData = (u) => ({
+    user: publicUser(u), stats: q.stats.get(u.fan_id), clubs: q.clubsOf.all(u.fan_id), recent: q.recentOf.all(u.fan_id),
+  });
+  app.get('/profile', (req, res) => res.locals.user ? res.redirect(303, `/u/${res.locals.user.handle}`) : res.redirect(303, '/signin?next=/profile'));
+  app.get('/u/:handle', (req, res, next) => {
+    const u = q.userByHandle.get(String(req.params.handle).toLowerCase()); if (!u) return next();
+    const own = res.locals.user?.id === u.id;
+    page(res, {
+      title: `${u.display_name} (@${u.handle}) — United TFI`, path: `/u/${u.handle}`, bodyClass: 'profile',
+      description: u.bio || `${u.display_name}’s United TFI fan profile.`,
+      body: V.profile({ ...profileData(u), own }),
+    });
+  });
+  app.get('/settings', (req, res) => {
+    if (!res.locals.user) return res.redirect(303, '/signin?next=/settings');
+    page(res, {
+      title: 'Settings — United TFI', path: '/settings', bodyClass: 'settings', description: 'Your United TFI account settings.',
+      body: V.settings({ user: publicUser(res.locals.user), providers: providers(), flash: { welcome: req.query.welcome === '1', connected: String(req.query.connected || ''), error: String(req.query.error || '') } }),
+    });
   });
 
   app.get('/guidelines', (req, res) => page(res, { title: 'Privacy & community guidelines — United TFI', path: '/guidelines', description: 'Challenge the take. Respect the fan. What United TFI stores and how deletion works.', body: V.guidelines() }));

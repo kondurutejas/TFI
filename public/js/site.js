@@ -5,7 +5,9 @@
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
   const easeOut = (t) => 1 - Math.pow(1 - t, 3);
-  const reduceMQ = matchMedia('(prefers-reduced-motion: reduce)');
+  const motionMQ = matchMedia('(prefers-reduced-motion: reduce)');
+  // the account "Reduce motion" preference adds body.calm; treat it like the OS setting
+  const reduceMQ = { get matches() { return motionMQ.matches || !!document.body?.classList.contains('calm'); }, addEventListener: (...a) => motionMQ.addEventListener(...a) };
   const el = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -395,8 +397,150 @@
 
   }
 
+  /* ================= sign in / sign up ================= */
+  function initAuth() {
+    const screen = $('.auth-screen'); if (!screen) return;
+    const form = $('#auth-form'), msg = $('.form-msg', form), submit = $('.auth-submit', form);
+    const picked = $('[data-picked]', screen), next = screen.dataset.next || '';
+    let mode = screen.dataset.mode;
+
+    function setMode(m, push) {
+      mode = m; screen.dataset.mode = m;
+      $$('[data-for]', screen).forEach(n => {
+        const on = n.dataset.for === m;
+        n.hidden = !on;
+        $$('input', n).forEach(i => { i.disabled = !on; });
+      });
+      $$('.auth-tabs a', screen).forEach(a => { if (a.dataset.modeLink === m) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+      form.password.autocomplete = m === 'signup' ? 'new-password' : 'current-password';
+      document.title = m === 'signup' ? 'Join United TFI' : 'Sign in — United TFI';
+      msg.textContent = ''; msg.className = 'form-msg';
+      if (push) history.replaceState(null, '', `/${m}${next ? `?next=${encodeURIComponent(next)}` : ''}`);
+    }
+    $$('[data-mode-link]', screen).forEach(a => a.addEventListener('click', (e) => {
+      e.preventDefault(); setMode(a.dataset.modeLink, true);
+      (mode === 'signup' ? form.displayName : form.login).focus();
+    }));
+
+    // the six posters: picking one re-colours the stage and becomes your favourite hero
+    $$('.auth-hero input', screen).forEach(r => r.addEventListener('change', () => {
+      const label = r.closest('.auth-hero');
+      screen.setAttribute('style', label.getAttribute('style').replace(/--i:\d+;--c:\d+;/, ''));
+      picked.textContent = $('b', label).textContent;
+    }));
+
+    // handle: suggest from display name until the fan edits it
+    let handleTouched = false;
+    form.handle.addEventListener('input', () => { handleTouched = true; form.handle.value = form.handle.value.toLowerCase().replace(/[^a-z0-9_]/g, ''); });
+    form.displayName.addEventListener('input', () => {
+      if (!handleTouched) form.handle.value = form.displayName.value.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '').slice(0, 20);
+    });
+
+    const tog = $('.pw-toggle', form);
+    tog.addEventListener('click', () => {
+      const show = form.password.type === 'password';
+      form.password.type = show ? 'text' : 'password';
+      tog.textContent = show ? 'Hide' : 'Show'; tog.setAttribute('aria-pressed', String(show));
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $$('[aria-invalid]', form).forEach(i => i.removeAttribute('aria-invalid'));
+      const bad = $$('input:not([disabled]):not([type=radio])', form).find(i => !i.checkValidity());
+      msg.className = 'form-msg err';
+      if (bad) {
+        bad.setAttribute('aria-invalid', 'true'); bad.focus();
+        msg.textContent = bad.name === 'password' ? 'Passwords need at least 8 characters.' : bad.name === 'email' ? 'Enter a valid email address.' : 'Fill in the highlighted field.';
+        return;
+      }
+      const fav = $('.auth-hero input:checked', screen)?.value || null;
+      const body = mode === 'signup'
+        ? { displayName: form.displayName.value, handle: form.handle.value, email: form.email.value, password: form.password.value, favHero: fav, next }
+        : { login: form.login.value, password: form.password.value, next };
+      submit.disabled = true; msg.className = 'form-msg'; msg.textContent = mode === 'signup' ? 'Saving your seat…' : 'Signing you in…';
+      try {
+        const d = await api(`/api/auth/${mode}`, { json: body });
+        msg.textContent = mode === 'signup' ? `Welcome, ${d.user.displayName}!` : 'Welcome back!';
+        location.assign(d.next || '/profile');
+      } catch (err) {
+        msg.className = 'form-msg err'; msg.textContent = err.message;
+        const f = err.data?.field && form[err.data.field]; if (f) { f.setAttribute('aria-invalid', 'true'); f.focus(); }
+        submit.disabled = false;
+      }
+    });
+  }
+
+  /* ================= settings ================= */
+  function initSettings() {
+    const page = $('.settings-page'); if (!page) return;
+    const say = (box, text, err) => { box.className = `form-msg${err ? ' err' : ''}`; box.textContent = text; };
+    const send = async (form, fn) => {
+      const box = $('.form-msg', form), btn = $('button[type=submit]', form);
+      if (btn) btn.disabled = true;
+      try { await fn(box); } catch (err) { say(box, err.message, true); } finally { if (btn) btn.disabled = false; }
+    };
+    const bio = $('[data-settings=profile] textarea[name=bio]'), cnt = $('[data-count]');
+    bio?.addEventListener('input', () => { cnt.textContent = [...bio.value].length; });
+
+    $$('form[data-settings]', page).forEach(form => form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const kind = form.dataset.settings, v = (n) => form.elements[n]?.value ?? '';
+      send(form, async (box) => {
+        if (kind === 'profile') {
+          const d = await api('/api/account/profile', { method: 'PATCH', json: { displayName: v('displayName'), handle: v('handle'), bio: v('bio'), location: v('location'), favHero: v('favHero') || null } });
+          say(box, 'Profile saved.');
+          $('.settings-head h1').textContent = d.user.displayName;
+          $$('.settings-head .profile-handle a, .nav-me').forEach(a => { a.href = a.classList.contains('nav-me') ? '/profile' : `/u/${d.user.handle}`; });
+          $('.settings-head .profile-handle a').textContent = `@${d.user.handle}`;
+          const me = $('.nav-me span:last-child'); if (me) me.textContent = `@${d.user.handle}`;
+        } else if (kind === 'email') {
+          await api('/api/account/email', { json: { email: v('email'), password: v('password') } });
+          if (form.elements.password) form.elements.password.value = '';
+          say(box, 'Email updated.');
+        } else if (kind === 'password') {
+          if (v('next') !== v('confirm')) return say(box, 'The new passwords don’t match.', true);
+          await api('/api/account/password', { json: { current: v('current'), next: v('next') } });
+          form.reset(); say(box, 'Password saved. Other devices were signed out.');
+          if (!form.elements.current) setTimeout(() => location.reload(), 900);
+        } else if (kind === 'delete') {
+          if (!window.confirm('Delete your United TFI account for good?')) return;
+          await api('/api/account', { method: 'DELETE', json: { confirm: v('confirm'), removePosts: form.elements.removePosts.checked } });
+          location.assign('/');
+        }
+      });
+    }));
+
+    const prefs = $('[data-settings=preferences]');
+    prefs?.addEventListener('change', () => send(prefs, async (box) => {
+      const c = (n) => prefs.elements[n].checked;
+      await api('/api/account/preferences', { json: { showActivity: c('showActivity'), reduceMotion: c('reduceMotion'), blurSpoilers: c('blurSpoilers') } });
+      document.body.classList.toggle('calm', c('reduceMotion'));
+      document.body.classList.toggle('blur-spoilers', c('blurSpoilers'));
+      say(box, 'Saved.');
+    }));
+
+    $$('[data-disconnect]', page).forEach(b => b.addEventListener('click', async () => {
+      const box = $('[data-conn-msg]');
+      b.disabled = true;
+      try { await api(`/api/account/connections/${b.dataset.disconnect}`, { method: 'DELETE' }); location.reload(); }
+      catch (err) { say(box, err.message, true); b.disabled = false; }
+    }));
+    $('[data-signout]', page)?.addEventListener('click', async () => { await api('/api/auth/signout', { json: {} }).catch(() => {}); location.assign('/'); });
+    $('[data-signout-others]', page)?.addEventListener('click', async (e) => {
+      const box = $('#sessions .form-msg');
+      try { await api('/api/auth/signout-others', { json: {} }); say(box, 'Signed out everywhere else.'); }
+      catch (err) { say(box, err.message, true); }
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
+    initAuth(); initSettings();
+    // Spoiler Room blur preference: tap to reveal one message
+    document.addEventListener('click', (e) => {
+      const b = e.target.closest('.blur-spoilers .spoilers .feed .body'); if (b) b.classList.add('unblurred');
+    });
     const menu = $('.menu-toggle'), nav = $('#site-nav'), narrow = matchMedia('(max-width: 760px)');
+    if (!menu) return; // full-screen pages have no site nav
     function closeMenu() {
       menu.hidden = !narrow.matches;
       nav.hidden = narrow.matches;
