@@ -110,10 +110,7 @@ export const DIRECTORY = [
 
 import fs from 'node:fs';
 const PHOTO_DIR = new URL('../../public/portraits/photos/', import.meta.url);
-// Film stills from news sites are not freely licensed, so these heroes use their drawn portraits.
-const DRAWN_ONLY = new Set(['mahesh-babu', 'prabhas', 'vijay-deverakonda']);
 const photoFor = (slug) => {
-  if (DRAWN_ONLY.has(slug)) return null;
   for (const ext of ['webp', 'jpg', 'png']) if (fs.existsSync(new URL(`${slug}.${ext}`, PHOTO_DIR))) return `/portraits/photos/${slug}.${ext}`;
   return null;
 };
@@ -214,12 +211,24 @@ export const LIMITS = { bodyMax: 500, aliasMin: 2, aliasMax: 24, reportReasonMax
 export const PHOTOS = {
   'allu-arjun': { title: 'Allu Arjun at Pushpa 2 The Rule meet.jpg', author: 'Bollywood Hungama', license: 'CC BY 3.0' },
   'pawan-kalyan': { title: 'Pawan Kalyan at Janasena meeting in 2019 (2).jpg', author: 'Ready 2 Release', license: 'CC BY 3.0' },
-  'mahesh-babu': { title: 'Mahesh Babu as Rudhra in Varanasi', publisher: 'The Hollywood Reporter India', source: 'https://www.hollywoodreporterindia.com/features/insight/varanasi-ss-rajamouli-marks-mahesh-babus-birthday-with-actors-look-as-rudhra' },
+  // UNLICENSED: studio still chosen by the site owner. Swap for a Commons photo if a takedown request arrives.
+  'mahesh-babu': { title: 'Mahesh Babu in Varanasi', unlicensed: true, note: 'Image supplied by the site owner; rights belong to their owners' },
   'jr-ntr': { title: 'N. T. Rama Rao Jr. in 2021.jpg', author: 'Dani Charles, Silverscreen Media', license: 'CC BY-SA 3.0' },
   'nani': { title: 'Nani at an interview for film companion (cropped).png', author: 'Film Companion South', license: 'CC BY 3.0' },
-  'prabhas': { title: 'Amarendra Baahubali’s palace walk in Baahubali 2', publisher: 'The Independent', source: 'https://www.independent.co.uk/arts-entertainment/films/news/baahubali-2-becomes-highestgrossing-indian-film-box-office-guardians-vol-1-bollywood-a7721231.html' },
+  // UNLICENSED: photoshoot image chosen by the site owner.
+  'prabhas': { title: 'Prabhas photoshoot', unlicensed: true, note: 'Image supplied by the site owner; rights belong to their owners' },
   'ram-charan': { title: 'Ram Charan 2024.jpg', author: 'Bollywood Hungama', license: 'CC BY 3.0' },
-  'vijay-deverakonda': { title: 'Vijay Deverakonda in Arjun Reddy', publisher: 'The Indian Express', source: 'https://indianexpress.com/article/entertainment/telugu/revisiting-arjun-reddy-remake-kabir-singh-shahid-kapoor-5783963/' },
+  'vijay-deverakonda': { title: 'Vijay Deverakonda at NOTA pressmeet.jpg', author: 'Dani Charles, Silverscreen.in', license: 'CC BY-SA 3.0' },
   'ravi-teja': { title: 'Ravi Teja in Dhamaka promotions 2022 (cropped).png', author: 'People Media Factory', license: 'CC BY 3.0' },
+};
+/** Second photographs used only on the sign-in / sign-up screen (public/portraits/join/), all Wikimedia Commons. */
+export const JOIN_PHOTOS = {
+  // UNLICENSED entries below (marked) were chosen by the site owner; the rest are Wikimedia Commons.
+  'prabhas': { title: 'Prabhas film poster', unlicensed: true, note: 'Image supplied by the site owner; rights belong to their owners' },
+  'mahesh-babu': { title: 'Mahesh Babu in Varanasi', unlicensed: true, note: 'Image supplied by the site owner; rights belong to their owners' },
+  'pawan-kalyan': { title: 'Pawan Kalyan at Janasena meeting in 2019.jpg', author: 'Ready 2 Release', license: 'CC BY 3.0' },
+  'jr-ntr': { title: 'Jr NTR photoshoot', unlicensed: true, note: 'Image supplied by the site owner; rights belong to their owners' },
+  'allu-arjun': { title: 'Allu Arjun in Pushpa 2: The Rule', unlicensed: true, note: 'Image supplied by the site owner; rights belong to their owners' },
+  'ram-charan': { title: 'Ram Charan at Game Changer trailer launch.jpg', author: 'Bollywood Hungama', license: 'CC BY 3.0' },
 };
 export const photoPageUrl = (title) => `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(title.replace(/ /g, '_'))}`;

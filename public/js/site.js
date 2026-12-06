@@ -422,12 +422,31 @@
       (mode === 'signup' ? form.displayName : form.login).focus();
     }));
 
-    // the six posters: picking one re-colours the stage and becomes your favourite hero
-    $$('.auth-hero input', screen).forEach(r => r.addEventListener('change', () => {
-      const label = r.closest('.auth-hero');
-      screen.setAttribute('style', label.getAttribute('style').replace(/--i:\d+;--c:\d+;/, ''));
-      picked.textContent = $('b', label).textContent;
-    }));
+    // the cinema: the screen plays each hero like a trailer until you pick one from the film strip
+    const cinema = $('[data-screen]', screen), slides = $$('.slide', screen), frames = $$('.frame', screen);
+    const marquee = $('[data-marquee]', screen);
+    let shown = 0, chosen = -1, cycle = null;
+    function project(i) {
+      shown = i;
+      slides.forEach((s, k) => s.classList.toggle('is-on', k === i));
+      frames.forEach((f, k) => f.classList.toggle('is-preview', k === i && chosen < 0));
+      screen.setAttribute('style', frames[i].getAttribute('style'));
+      marquee.textContent = $('span', frames[i]).textContent;
+    }
+    const stopCycle = () => { clearInterval(cycle); cycle = null; };
+    if (!reduceMQ.matches) cycle = setInterval(() => project((shown + 1) % slides.length), 3800);
+    frames.forEach((f, i) => {
+      f.addEventListener('pointerenter', () => { if (chosen < 0) { stopCycle(); project(i); } });
+      $('input', f).addEventListener('change', () => {
+        stopCycle(); chosen = i; project(i);
+        const name = $('span', f).textContent;
+        picked.textContent = name;
+        $('[data-ticket-name]', cinema).textContent = `${name} Fan`;
+        $('[data-ticket-seat]', cinema).textContent = `Row F · Seat ${f.dataset.seat} · FDFS`;
+        cinema.classList.remove('picked'); void cinema.offsetWidth; cinema.classList.add('picked');
+      });
+    });
+    $('.filmstrip', screen).addEventListener('pointerleave', () => { if (chosen >= 0) project(chosen); });
 
     // handle: suggest from display name until the fan edits it
     let handleTouched = false;

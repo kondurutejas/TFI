@@ -12,7 +12,3 @@ test
 *.pem
 *.key
 
-# film stills are not freely licensed; never ship them
-public/portraits/photos/mahesh-babu.*
-public/portraits/photos/prabhas.*
-public/portraits/photos/vijay-deverakonda.*

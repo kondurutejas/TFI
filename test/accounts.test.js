@@ -46,7 +46,7 @@ test('full-screen auth page shows six heroes, Google and X, and no site chrome',
   const b = new Browser();
   const page = await b.req('/signup');
   assert.equal(page.status, 200);
-  assert.equal((page.body.match(/class="auth-hero"/g) || []).length, 6);
+  assert.equal((page.body.match(/class="frame"/g) || []).length, 6);
   for (const slug of ['prabhas', 'mahesh-babu', 'pawan-kalyan', 'jr-ntr', 'allu-arjun', 'ram-charan']) assert.match(page.body, new RegExp(`value="${slug}"`));
   assert.match(page.body, /Continue with Google/);
   assert.match(page.body, /Continue with X \(Twitter\)/);
@@ -144,5 +144,5 @@ test('public mode opens every page without an Access token; default stays closed
     s.close();
   }
   const page = await new Browser().req('/club/prabhas');
-  assert.match(page.body, /portraits\/prabhas\.svg/); assert.doesNotMatch(page.body, /photos\/prabhas/);
+  assert.match(page.body, /photos\/prabhas\.webp/); // licensed Commons photo is back
 });

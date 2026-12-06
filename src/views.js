@@ -1,10 +1,10 @@
 import { html, raw } from './html.js';
-import { DIRECTORY, HEROES, HERO_BY_SLUG, TOPICS, ADDA_ROOMS, TICKER, HISTORY, LIMITS, PHOTOS, photoPageUrl } from './data/heroes.js';
+import { DIRECTORY, HEROES, HERO_BY_SLUG, TOPICS, ADDA_ROOMS, TICKER, HISTORY, LIMITS, PHOTOS, JOIN_PHOTOS, photoPageUrl } from './data/heroes.js';
 const FEATURED = HEROES.filter(h => h.featured);
 import { fightPath, parseRoom } from './rooms.js';
 import { ACCOUNT_LIMITS } from './accounts.js';
 
-export const ASSET_V = '8';
+export const ASSET_V = '9';
 const RULE = 'Challenge the take. Respect the fan.';
 const heroStyle = (h) => h.palette ? `--hero:${h.palette.base};--hero-deep:${h.palette.deep};--hero-light:${h.palette.light}` : '';
 
@@ -218,6 +218,7 @@ export function club({ hero, base }) {
 
 function photoCredit(h) {
   const p = PHOTOS[h.slug];
+  if (p.unlicensed) return html`<p class="photo-credit">${p.title}. ${p.note}.</p>`;
   if (p.source) return html`<p class="photo-credit">${p.title}. Film still via <a href="${p.source}" target="_blank" rel="noopener noreferrer">${p.publisher}</a>.</p>`;
   return html`<p class="photo-credit">Photo: <a href="${photoPageUrl(p.title)}" target="_blank" rel="noopener noreferrer">${p.author}</a>, ${p.license}, via Wikimedia Commons. Tinted for United TFI.</p>`;
 }
@@ -327,9 +328,10 @@ export function guidelines() {
   <p>Anyone with the link can read the rooms and post, as a guest or with a free fan account. Posts show your fan alias or display name, never your email. The site asks search engines not to list it.</p>
   <h2>Deleting and ownership</h2>
   <p>You can delete any message you posted from the same browser. Deletion hides the message body from the room immediately. The database retains the original row and a deletion timestamp. If you clear your cookies or switch browsers you get a new identity, and you can no longer delete earlier posts from the old one — ask a moderator via the report button if you need one removed.</p>
-  <h2>Image credits</h2>
-  <p>Wikimedia Commons photographs are credited below. Images are cropped and tinted to each club's palette. Where no photo is present, the portrait is an original United TFI engraving.</p>
-  <ul class="credits">${HEROES.filter(h => h.photo).map(h => PHOTOS[h.slug].source ? html`<li>${PHOTOS[h.slug].title}. Film still via <a href="${PHOTOS[h.slug].source}">${PHOTOS[h.slug].publisher}</a>.</li>` : html`<li>${h.name}: <a href="${photoPageUrl(PHOTOS[h.slug].title)}" target="_blank" rel="noopener noreferrer">${PHOTOS[h.slug].title}</a> — ${PHOTOS[h.slug].author}, ${PHOTOS[h.slug].license}</li>`)}</ul>
+  <h2 id="image-credits">Image credits</h2>
+  <p>Wikimedia Commons photographs are credited below. Images marked as supplied by the site owner are not ours; rights belong to their owners, and we’ll remove any on request. Images are cropped and tinted to each club's palette. Where no photo is present, the portrait is an original United TFI engraving.</p>
+  <ul class="credits">${HEROES.filter(h => h.photo).map(h => PHOTOS[h.slug].unlicensed ? html`<li>${h.name}: ${PHOTOS[h.slug].title}. ${PHOTOS[h.slug].note}.</li>` : PHOTOS[h.slug].source ? html`<li>${PHOTOS[h.slug].title}. Film still via <a href="${PHOTOS[h.slug].source}">${PHOTOS[h.slug].publisher}</a>.</li>` : html`<li>${h.name}: <a href="${photoPageUrl(PHOTOS[h.slug].title)}" target="_blank" rel="noopener noreferrer">${PHOTOS[h.slug].title}</a> — ${PHOTOS[h.slug].author}, ${PHOTOS[h.slug].license}</li>`)}
+    ${Object.entries(JOIN_PHOTOS).map(([slug, p]) => p.unlicensed ? html`<li>${HERO_BY_SLUG.get(slug).name} (sign-in screen): ${p.title}. ${p.note}.</li>` : html`<li>${HERO_BY_SLUG.get(slug).name} (sign-in screen): <a href="${photoPageUrl(p.title)}" target="_blank" rel="noopener noreferrer">${p.title}</a> — ${p.author}, ${p.license}</li>`)}</ul>
   <h2>Reporting</h2>
   <p>Every message has a Report button. Reports go to a private moderator queue; moderators can hide a message or dismiss the report. Reports are anonymous to other fans.</p>
 </article>`;
@@ -383,24 +385,38 @@ export function authPage({ mode, error, next }) {
   return html`
 <div class="auth-screen" data-mode="${mode}" data-next="${next}">
   <section class="auth-stage" aria-labelledby="auth-stage-h">
-    <div class="auth-stage-bg" aria-hidden="true"></div>
-    <a class="brand" href="/">United <span>TFI</span></a>
-    <div class="auth-stage-copy">
-      <p class="kicker">Opening day · Your seat is waiting</p>
-      <h1 id="auth-stage-h">Every fan has a hero. <em>Pick yours.</em></h1>
+    <div class="stage-top">
+      <a class="brand" href="/">United <span>TFI</span></a>
+      <p class="stage-show">FDFS · 6 heroes · Housefull</p>
     </div>
-    <fieldset class="auth-heroes">
+    <div class="marquee" aria-hidden="true">
+      <span class="marquee-kicker">Now showing</span>
+      <span class="marquee-name" data-marquee>${JOIN_HEROES[0].name}</span>
+    </div>
+    <div class="screen" data-screen>
+      <div class="screen-beam" aria-hidden="true"></div>
+      ${JOIN_HEROES.map((h, i) => html`
+      <figure class="slide ${i === 0 ? 'is-on' : ''}" data-slide="${h.slug}" style="${heroStyle(h)}">
+        <img src="/portraits/join/${h.slug}.webp?v=${ASSET_V}" alt="${h.name}" width="600" height="800" loading="${i < 2 ? 'eager' : 'lazy'}" decoding="async">
+        <figcaption><small>${h.tag}</small><b>${h.name}</b><em>${h.film}</em></figcaption>
+      </figure>`)}
+      <div class="ticket" data-ticket aria-hidden="true">
+        <span class="ticket-admit">Admit one</span>
+        <b data-ticket-name>—</b>
+        <span data-ticket-seat>Row F · Seat 07 · FDFS</span>
+      </div>
+    </div>
+    <h1 id="auth-stage-h" class="pick-prompt">Every fan has a hero. <em>Pick yours from the reel.</em></h1>
+    <fieldset class="filmstrip">
       <legend class="sr">Your favourite hero (optional)</legend>
       ${JOIN_HEROES.map((h, i) => html`
-      <label class="auth-hero" style="--i:${i};--c:${i % 3};${heroStyle(h)}">
+      <label class="frame" style="${heroStyle(h)}" data-seat="${String(i * 3 + 4).padStart(2, '0')}">
         <input class="sr" type="radio" name="favHero" value="${h.slug}" form="auth-form">
-        <span class="auth-hero-frame">${portrait(h)}</span>
-        <span class="auth-hero-num" aria-hidden="true">${String(i + 1).padStart(2, '0')}</span>
-        <span class="auth-hero-name"><b>${h.name}</b><small>${h.tag}</small></span>
-        <span class="auth-hero-stub" aria-hidden="true">My hero</span>
+        <img src="/portraits/join/${h.slug}.webp?v=${ASSET_V}" alt="" width="600" height="800" loading="lazy" decoding="async">
+        <span>${h.name}</span>
       </label>`)}
     </fieldset>
-    <p class="auth-stage-rule">${RULE}</p>
+    <p class="auth-stage-rule">${RULE} <a href="/guidelines#image-credits">Photo credits</a></p>
   </section>
 
   <section class="auth-panel" aria-label="${up ? 'Create your account' : 'Sign in'}">
@@ -444,7 +460,7 @@ export function authPage({ mode, error, next }) {
           </span>
           <small class="hint" data-for="signup" ${show('signup')}>At least ${ACCOUNT_LIMITS.passwordMin} characters.</small>
         </label>
-        <p class="auth-pick" data-for="signup" ${show('signup')}>Your hero: <b data-picked>not picked yet</b> <span>· tap a poster on the left</span></p>
+        <p class="auth-pick" data-for="signup" ${show('signup')}>Your hero: <b data-picked>not picked yet</b> <span>· pick a frame from the film reel</span></p>
         <p class="form-msg" role="status"></p>
         <button class="btn big auth-submit" type="submit"><span data-for="signup" ${show('signup')}>Create my account</span><span data-for="signin" ${show('signin')}>Sign in</span></button>
       </form>

@@ -6,7 +6,7 @@ const out = path.resolve('public/portraits/photos');
 fs.mkdirSync(out, { recursive: true });
 const UA = { 'User-Agent': 'UnitedTFI/1.0 (fan community prototype)' };
 for (const [slug, p] of Object.entries(PHOTOS)) {
-  if (p.source) continue; // Film stills are supplied in the project.
+  if (p.source || p.unlicensed) continue; // Supplied in the project, not from Commons.
   if (['webp', 'jpg', 'png'].some(e => fs.existsSync(path.join(out, `${slug}.${e}`)))) { console.log(`have ${slug}`); continue; }
   await new Promise(r => setTimeout(r, 1500)); // be polite to Wikimedia
   const api = `https://commons.wikimedia.org/w/api.php?action=query&format=json&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=600&titles=${encodeURIComponent('File:' + p.title)}`;
