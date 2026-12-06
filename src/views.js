@@ -4,7 +4,7 @@ const FEATURED = HEROES.filter(h => h.featured);
 import { fightPath, parseRoom } from './rooms.js';
 import { ACCOUNT_LIMITS } from './accounts.js';
 
-export const ASSET_V = '9';
+export const ASSET_V = '10';
 const RULE = 'Challenge the take. Respect the fan.';
 const heroStyle = (h) => h.palette ? `--hero:${h.palette.base};--hero-deep:${h.palette.deep};--hero-light:${h.palette.light}` : '';
 
@@ -592,14 +592,14 @@ export function settings({ user: u, providers, flash }) {
         <h2>Email &amp; password</h2>
         <form data-settings="email" novalidate>
           <label class="field">Email<input type="email" name="email" value="${u.email || ''}" autocomplete="email" placeholder="you@example.com" required></label>
-          ${u.hasPassword ? html`<label class="field">Current password<input type="password" name="password" autocomplete="current-password" required></label>` : ''}
+          ${u.hasPassword ? html`<label class="field">Current password<input type="password" name="password" autocomplete="current-password" required></label>` : html`<p class="hint">For your safety, changing your email works within 10 minutes of signing in with Google or X.</p>`}
           <p class="form-msg" role="status"></p>
           <button class="btn ghost" type="submit">Update email</button>
         </form>
         <hr>
         <form data-settings="password" novalidate>
           <h3>${u.hasPassword ? 'Change password' : 'Set a password'}</h3>
-          ${u.hasPassword ? html`<label class="field">Current password<input type="password" name="current" autocomplete="current-password" required></label>` : html`<p class="hint">You signed up with Google or X. Add a password to also sign in with your email.</p>`}
+          ${u.hasPassword ? html`<label class="field">Current password<input type="password" name="current" autocomplete="current-password" required></label>` : html`<p class="hint">You signed up with Google or X. Add a password to also sign in with your email (within 10 minutes of signing in).</p>`}
           <div class="field-row">
             <label class="field">New password<input type="password" name="next" autocomplete="new-password" minlength="${ACCOUNT_LIMITS.passwordMin}" required></label>
             <label class="field">Confirm new password<input type="password" name="confirm" autocomplete="new-password" minlength="${ACCOUNT_LIMITS.passwordMin}" required></label>
@@ -643,6 +643,7 @@ export function settings({ user: u, providers, flash }) {
         <p>This removes your account, handle, email and sign-in connections. It can’t be undone.</p>
         <label class="check"><input type="checkbox" name="removePosts"> Also delete all my posts from the rooms</label>
         <label class="field">Type <b>@${u.handle}</b> to confirm<input type="text" name="confirm" autocomplete="off" spellcheck="false" autocapitalize="none" required></label>
+        ${u.hasPassword ? html`<label class="field">Your password<input type="password" name="password" autocomplete="current-password" required></label>` : html`<p class="hint">For your safety, deleting works within 10 minutes of signing in with Google or X.</p>`}
         <p class="form-msg" role="status"></p>
         <button class="btn danger-btn" type="submit">Delete my account</button>
       </form>

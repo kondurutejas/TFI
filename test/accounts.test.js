@@ -121,7 +121,8 @@ test('sign up keeps the guest’s posts, profile and settings work, sign out rea
 
   // delete
   assert.equal((await other.post('/api/account', { confirm: 'nope' }, 'DELETE')).status, 400);
-  assert.equal((await other.post('/api/account', { confirm: '@bhargav_fdfs' }, 'DELETE')).status, 200);
+  assert.equal((await other.post('/api/account', { confirm: '@bhargav_fdfs' }, 'DELETE')).status, 401); // password needed
+  assert.equal((await other.post('/api/account', { confirm: '@bhargav_fdfs', password: 'new-password-1' }, 'DELETE')).status, 200);
   assert.equal((await other.req('/u/bhargav_fdfs')).status, 404);
   assert.equal((await new Browser().post('/api/auth/signin', { login: 'bhargav_fdfs', password: 'new-password-1' })).status, 401);
 });
@@ -145,4 +146,63 @@ test('public mode opens every page without an Access token; default stays closed
   }
   const page = await new Browser().req('/club/prabhas');
   assert.match(page.body, /photos\/prabhas\.webp/); // licensed Commons photo is back
+});
+
+// Runs a fake Google sign-in in-process: the server's calls to Google are answered by a stub.
+async function googleSignIn(b, profile) {
+  const realFetch = globalThis.fetch;
+  process.env.GOOGLE_CLIENT_ID = 'test-id'; process.env.GOOGLE_CLIENT_SECRET = 'test-secret';
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.startsWith('https://oauth2.googleapis.com/token')) return Response.json({ access_token: 'tok' });
+    if (u.startsWith('https://openidconnect.googleapis.com/v1/userinfo')) return Response.json(profile);
+    return realFetch(url, opts);
+  };
+  try {
+    const start = await b.req('/auth/google?from=signup');
+    const state = new URL(start.headers.get('location')).searchParams.get('state');
+    return await b.req(`/auth/google/callback?state=${state}&code=abc`);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.GOOGLE_CLIENT_ID; delete process.env.GOOGLE_CLIENT_SECRET;
+  }
+}
+
+test('a typed-in email cannot lock the real owner out of Google sign-up; a proven one can', async () => {
+  resetLimits();
+  const squatter = new Browser();
+  assert.equal((await signup(squatter, { handle: 'squatter', email: 'owner@example.test' })).status, 201);
+
+  const owner = new Browser();
+  const r = await googleSignIn(owner, { sub: 'g-owner', email: 'OWNER@example.test', email_verified: true, name: 'Real Owner' });
+  assert.equal(r.status, 303); assert.equal(r.headers.get('location'), '/settings?welcome=1');
+  assert.equal((await owner.req('/api/auth/me')).body.user.email, 'owner@example.test');
+  assert.equal((await squatter.req('/api/auth/me')).body.user.email, null); // released
+
+  // now the email is proven: another Google account with it is refused, and so is typing it in
+  const third = await googleSignIn(new Browser(), { sub: 'g-other', email: 'owner@example.test', email_verified: true, name: 'Someone Else' });
+  assert.equal(third.headers.get('location'), '/signin?error=email-exists');
+  assert.equal((await signup(new Browser(), { handle: 'copycat', email: 'owner@example.test' })).status, 409);
+});
+
+test('email, password and delete changes need your password or a fresh Google/X sign-in', async () => {
+  resetLimits();
+  const b = new Browser();
+  assert.equal((await signup(b, { handle: 'pw_fan', email: 'pw@example.test' })).status, 201);
+  assert.equal((await b.post('/api/account/email', { email: 'new@example.test' })).status, 401);
+  assert.equal((await b.post('/api/account/email', { email: 'new@example.test', password: 'whistle-podu' })).status, 200);
+  assert.equal((await b.post('/api/account', { confirm: '@pw_fan', password: 'wrong-password' }, 'DELETE')).status, 401);
+
+  // a Google-only account: fine right after sign-in, refused once the sign-in is old
+  const g = new Browser();
+  await googleSignIn(g, { sub: 'g-fresh', email: 'fresh@example.test', email_verified: true, name: 'Fresh Fan' });
+  const handle = (await g.req('/api/auth/me')).body.user.handle;
+  assert.equal((await g.post('/api/account/email', { email: 'fresh2@example.test' })).status, 200);
+  const db = openDb(path.join(dir, 'test.db'));
+  db.prepare('UPDATE sessions SET created_at = ? WHERE user_id = (SELECT id FROM users WHERE handle = ?)').run(Date.now() - 11 * 60_000, handle);
+  db.close();
+  const late = await g.post('/api/account/email', { email: 'fresh3@example.test' });
+  assert.equal(late.status, 401); assert.equal(late.body.reauth, true);
+  assert.equal((await g.post('/api/account/password', { next: 'brand-new-pass' })).status, 401);
+  assert.equal((await g.post('/api/account', { confirm: `@${handle}` }, 'DELETE')).status, 401);
 });

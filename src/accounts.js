@@ -64,7 +64,7 @@ export function publicUser(u) {
 
 export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
   const q = {
-    userBySession: db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ?`),
+    userBySession: db.prepare(`SELECT u.*, s.created_at AS session_created FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ?`),
     userById: db.prepare('SELECT * FROM users WHERE id = ?'),
     userByHandle: db.prepare('SELECT * FROM users WHERE handle = ?'),
     userByEmail: db.prepare('SELECT * FROM users WHERE email = ?'),
@@ -74,8 +74,8 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
     fan: db.prepare('SELECT id, alias FROM fans WHERE id = ?'),
     addFan: db.prepare('INSERT INTO fans (id, alias, created_at) VALUES (?, ?, ?)'),
     setAlias: db.prepare('UPDATE fans SET alias = ? WHERE id = ?'),
-    addUser: db.prepare(`INSERT INTO users (fan_id, handle, display_name, email, password_hash, fav_hero, google_sub, x_id, x_username, created_at)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+    addUser: db.prepare(`INSERT INTO users (fan_id, handle, display_name, email, email_verified, password_hash, fav_hero, google_sub, x_id, x_username, created_at)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     addSession: db.prepare('INSERT INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'),
     dropSession: db.prepare('DELETE FROM sessions WHERE id = ?'),
     dropSessions: db.prepare('DELETE FROM sessions WHERE user_id = ?'),
@@ -83,7 +83,8 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
     purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
     setProfile: db.prepare('UPDATE users SET display_name = ?, handle = ?, bio = ?, location = ?, fav_hero = ? WHERE id = ?'),
     setPrefs: db.prepare('UPDATE users SET show_activity = ?, reduce_motion = ?, blur_spoilers = ? WHERE id = ?'),
-    setEmail: db.prepare('UPDATE users SET email = ? WHERE id = ?'),
+    setEmail: db.prepare('UPDATE users SET email = ?, email_verified = ? WHERE id = ?'),
+    verifyEmail: db.prepare('UPDATE users SET email_verified = 1 WHERE id = ? AND email = ?'),
     setPassword: db.prepare('UPDATE users SET password_hash = ? WHERE id = ?'),
     setGoogle: db.prepare('UPDATE users SET google_sub = ? WHERE id = ?'),
     setX: db.prepare('UPDATE users SET x_id = ?, x_username = ? WHERE id = ?'),
@@ -121,13 +122,16 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
     return q.fan.get(id) && !q.fanOwned.get(id) ? id : null;
   }
 
-  function createUser(req, { handle, displayName, email = null, passwordHash = null, favHero = null, googleSub = null, xId = null, xUsername = null }) {
+  function createUser(req, { handle, displayName, email = null, emailVerified = false, passwordHash = null, favHero = null, googleSub = null, xId = null, xUsername = null }) {
     db.exec('BEGIN IMMEDIATE');
     try {
+      // a Google-verified owner takes their email back from an account that only typed it in
+      const holder = email && emailVerified ? q.userByEmail.get(email) : null;
+      if (holder && !holder.email_verified) q.setEmail.run(null, 0, holder.id);
       let fanId = claimableGuest(req);
       if (fanId) q.setAlias.run(displayName, fanId);
       else { fanId = sha(crypto.randomBytes(32)); q.addFan.run(fanId, displayName, Date.now()); }
-      const info = q.addUser.run(fanId, handle, displayName, email, passwordHash, favHero, googleSub, xId, xUsername, Date.now());
+      const info = q.addUser.run(fanId, handle, displayName, email, emailVerified ? 1 : 0, passwordHash, favHero, googleSub, xId, xUsername, Date.now());
       db.exec('COMMIT');
       return q.userById.get(Number(info.lastInsertRowid));
     } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -145,6 +149,20 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
 
   const needUser = (req, res, next) => res.locals.user ? next() : res.status(401).json({ error: 'Sign in first.' });
   const me = (res) => publicUser(res.locals.user && q.userById.get(res.locals.user.id));
+
+  /** Sensitive changes need proof it's really you: your password, or (no password) a sign-in in the last 10 minutes. */
+  const RECENT_SIGNIN = 10 * 60_000;
+  async function confirmIdentity(req, res, u, password) {
+    const r = hit(`reauth:${u.id}`, 10, 3600_000); if (!r.ok) { limited(res, r); return false; }
+    if (u.password_hash) {
+      if (await checkPassword(String(password ?? '').slice(0, ACCOUNT_LIMITS.passwordMax), u.password_hash)) return true;
+      res.status(401).json({ error: 'Your current password isn’t right.', field: 'password' });
+      return false;
+    }
+    if (Date.now() - Number(u.session_created || 0) < RECENT_SIGNIN) return true;
+    res.status(401).json({ error: 'For your safety, sign out and sign back in with Google or X, then try again within 10 minutes.', reauth: true });
+    return false;
+  }
 
   /* ---------- JSON API ---------- */
   api.get('/auth/me', (req, res) => res.json({ user: publicUser(res.locals.user), providers: providers() }));
@@ -226,23 +244,22 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
     const u = res.locals.user;
     const email = clean(req.body?.email).toLowerCase();
     if (!EMAIL.test(email) || email.length > 254) return res.status(400).json({ error: 'Enter a valid email address.' });
-    if (u.password_hash && !(await checkPassword(String(req.body?.password ?? ''), u.password_hash)))
-      return res.status(401).json({ error: 'Your current password is needed to change your email.' });
+    if (email === u.email) return res.json({ user: me(res) });
+    if (!(await confirmIdentity(req, res, u, req.body?.password))) return;
     const owner = q.userByEmail.get(email);
     if (owner && owner.id !== u.id) return res.status(409).json({ error: 'Another account already uses that email.' });
-    q.setEmail.run(email, u.id);
+    q.setEmail.run(email, 0, u.id);
+    q.dropOtherSessions.run(u.id, res.locals.sessionId);
     res.json({ user: me(res) });
   });
 
   api.post('/account/password', needUser, async (req, res) => {
     const u = res.locals.user;
     const next = String(req.body?.next ?? '');
-    const r = hit(`password:${u.id}`, 10, 3600_000); if (!r.ok) return limited(res, r);
-    if (u.password_hash && !(await checkPassword(String(req.body?.current ?? ''), u.password_hash)))
-      return res.status(401).json({ error: 'Your current password isn’t right.' });
     if (next.length < ACCOUNT_LIMITS.passwordMin || next.length > ACCOUNT_LIMITS.passwordMax)
       return res.status(400).json({ error: `New passwords need ${ACCOUNT_LIMITS.passwordMin}–${ACCOUNT_LIMITS.passwordMax} characters.` });
     if (!u.email) return res.status(400).json({ error: 'Add an email first so you can sign in with a password.' });
+    if (!(await confirmIdentity(req, res, u, req.body?.current))) return;
     q.setPassword.run(await hashPassword(next), u.id);
     q.dropOtherSessions.run(u.id, res.locals.sessionId);
     res.json({ user: me(res) });
@@ -258,9 +275,10 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
     res.json({ user: me(res) });
   });
 
-  api.delete('/account', needUser, (req, res) => {
+  api.delete('/account', needUser, async (req, res) => {
     const u = res.locals.user;
     if (clean(req.body?.confirm).toLowerCase().replace(/^@/, '') !== u.handle) return res.status(400).json({ error: `Type @${u.handle} to confirm.` });
+    if (!(await confirmIdentity(req, res, u, req.body?.password))) return;
     db.exec('BEGIN IMMEDIATE');
     try {
       if (req.body?.removePosts) q.delPosts.run(Date.now(), u.fan_id);
@@ -348,13 +366,15 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
     if (saved.l && current) { // connecting from settings
       if (existing && existing.id !== current.id) return fail(`${name}-taken`);
       if (name === 'google') q.setGoogle.run(who.id, current.id); else q.setX.run(who.id, who.username || null, current.id);
+      if (who.email) q.verifyEmail.run(current.id, who.email);
       return res.redirect(303, `/settings?connected=${name}#connections`);
     }
     let user = existing;
     if (!user) {
-      if (who.email && q.userByEmail.get(who.email)) return fail('email-exists'); // never merge silently by email
+      // never merge silently by email; a proven email blocks, a merely typed-in one is released in createUser
+      if (who.email && q.userByEmail.get(who.email)?.email_verified) return fail('email-exists');
       user = createUser(req, {
-        handle: freeHandle(who.username || who.name), displayName: nameFrom(who.name || who.username), email: who.email,
+        handle: freeHandle(who.username || who.name), displayName: nameFrom(who.name || who.username), email: who.email, emailVerified: !!who.email,
         googleSub: name === 'google' ? who.id : null, xId: name === 'x' ? who.id : null, xUsername: name === 'x' ? who.username : null,
       });
       if (res.locals.sessionId) q.dropSession.run(res.locals.sessionId);
@@ -363,6 +383,7 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
     }
     if (res.locals.sessionId) q.dropSession.run(res.locals.sessionId);
     if (name === 'x' && who.username) q.setX.run(who.id, who.username, user.id);
+    if (who.email) q.verifyEmail.run(user.id, who.email);
     startSession(res, user);
     res.redirect(303, safeNext(saved.n));
   });

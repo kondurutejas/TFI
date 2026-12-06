@@ -515,7 +515,7 @@
         } else if (kind === 'email') {
           await api('/api/account/email', { json: { email: v('email'), password: v('password') } });
           if (form.elements.password) form.elements.password.value = '';
-          say(box, 'Email updated.');
+          say(box, 'Email updated. Other devices were signed out.');
         } else if (kind === 'password') {
           if (v('next') !== v('confirm')) return say(box, 'The new passwords don’t match.', true);
           await api('/api/account/password', { json: { current: v('current'), next: v('next') } });
@@ -523,7 +523,7 @@
           if (!form.elements.current) setTimeout(() => location.reload(), 900);
         } else if (kind === 'delete') {
           if (!window.confirm('Delete your United TFI account for good?')) return;
-          await api('/api/account', { method: 'DELETE', json: { confirm: v('confirm'), removePosts: form.elements.removePosts.checked } });
+          await api('/api/account', { method: 'DELETE', json: { confirm: v('confirm'), password: v('password'), removePosts: form.elements.removePosts.checked } });
           location.assign('/');
         }
       });
