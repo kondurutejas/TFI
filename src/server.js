@@ -20,6 +20,10 @@ const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\
 const MOD_TOKEN = process.env.MOD_TOKEN || '';
 const COOKIE = 'utfi_sid';
 
+/** Owners open the dashboard by being signed in. The email must be proven by Google, never just typed in. */
+const ownerEmails = () => new Set(String(process.env.OWNER_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+export const isOwner = (u) => !!u?.email && u.email_verified === 1 && ownerEmails().has(u.email);
+
 export function createApp(db = openDb(), accessOptions) {
   migrate(db);
   const app = express();
@@ -292,10 +296,11 @@ export function createApp(db = openDb(), accessOptions) {
     res.json(pollState(p, f));
   });
 
-  /* ---------- moderation (token-protected; MOD_TOKEN env) ---------- */
+  /* ---------- moderation (owner's signed-in account, or MOD_TOKEN) ---------- */
   const modAuth = (req, res, next) => {
-    const t = (req.get('authorization') || '').replace(/^Bearer /, '');
     const r = hit(`mod:${ip(req)}`, 30, 60_000); if (!r.ok) return limited(res, r);
+    if (isOwner(res.locals.user)) return next();
+    const t = (req.get('authorization') || '').replace(/^Bearer /, '');
     if (!MOD_TOKEN || Buffer.byteLength(t) !== Buffer.byteLength(MOD_TOKEN) || !crypto.timingSafeEqual(Buffer.from(t), Buffer.from(MOD_TOKEN)))
       return res.status(401).json({ error: 'Moderator token required.' });
     next();
@@ -389,7 +394,7 @@ export function createApp(db = openDb(), accessOptions) {
   });
 
   /* ---------- pages ---------- */
-  const page = (res, { status = 200, ...o }) => res.status(status).type('html').send(String(V.layout({ base: BASE_URL, user: res.locals.user, ...o })));
+  const page = (res, { status = 200, ...o }) => res.status(status).type('html').send(String(V.layout({ base: BASE_URL, user: res.locals.user, owner: isOwner(res.locals.user), ...o })));
 
   let homeDate, homeBody;
   app.get('/', (req, res) => {
@@ -481,7 +486,7 @@ export function createApp(db = openDb(), accessOptions) {
   });
 
   app.get('/guidelines', (req, res) => page(res, { title: 'Privacy & community guidelines — United TFI', path: '/guidelines', description: 'Challenge the take. Respect the fan. What United TFI stores and how deletion works.', body: V.guidelines() }));
-  app.get('/mod', (req, res) => page(res, { title: 'Owner dashboard — United TFI', path: '/mod', description: 'Moderators only.', body: V.modPage() }));
+  app.get('/mod', (req, res) => page(res, { title: 'Owner dashboard — United TFI', path: '/mod', description: 'Moderators only.', body: V.modPage({ owner: isOwner(res.locals.user) }) }));
   app.get('/robots.txt', (req, res) => res.type('text').send('User-agent: *\nDisallow: /\n'));
 
   app.use((req, res) => page(res, { status: 404, title: 'Not found — United TFI', path: req.path, description: 'Page not found.', body: V.notFound() }));

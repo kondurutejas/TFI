@@ -206,3 +206,28 @@ test('email, password and delete changes need your password or a fresh Google/X 
   assert.equal((await g.post('/api/account/password', { next: 'brand-new-pass' })).status, 401);
   assert.equal((await g.post('/api/account', { confirm: `@${handle}` }, 'DELETE')).status, 401);
 });
+
+test('the owner’s Google-verified account opens the dashboard without a token; nobody else does', async () => {
+  resetLimits();
+  process.env.OWNER_EMAILS = 'boss@example.test, second@example.test';
+  try {
+    const boss = new Browser();
+    await googleSignIn(boss, { sub: 'g-boss', email: 'Boss@example.test', email_verified: true, name: 'The Boss' });
+    assert.equal((await boss.req('/api/mod/stats')).status, 200);
+    assert.equal((await boss.req('/api/mod/reports')).status, 200);
+    const page = (await boss.req('/mod')).body;
+    assert.match(page, /class="section mod" data-owner/); assert.match(page, /href="\/mod"[^>]*>Dashboard</);
+
+    // a typed-in (unproven) owner email is not enough
+    const typed = new Browser();
+    assert.equal((await signup(typed, { handle: 'not_boss', email: 'second@example.test' })).status, 201);
+    assert.equal((await typed.req('/api/mod/stats')).status, 401);
+    assert.doesNotMatch((await typed.req('/mod')).body, /data-owner|>Dashboard</);
+
+    // other Google accounts and signed-out visitors are refused
+    const other = new Browser();
+    await googleSignIn(other, { sub: 'g-rando', email: 'rando@example.test', email_verified: true, name: 'Rando' });
+    assert.equal((await other.req('/api/mod/stats')).status, 401);
+    assert.equal((await new Browser().req('/api/mod/stats')).status, 401);
+  } finally { delete process.env.OWNER_EMAILS; }
+});

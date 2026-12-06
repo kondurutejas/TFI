@@ -4,11 +4,11 @@ const FEATURED = HEROES.filter(h => h.featured);
 import { fightPath, parseRoom } from './rooms.js';
 import { ACCOUNT_LIMITS } from './accounts.js';
 
-export const ASSET_V = '11';
+export const ASSET_V = '12';
 const RULE = 'Challenge the take. Respect the fan.';
 const heroStyle = (h) => h.palette ? `--hero:${h.palette.base};--hero-deep:${h.palette.deep};--hero-light:${h.palette.light}` : '';
 
-export function layout({ title, description, path, base, image, body, bodyClass = '', user = null, bare = false }) {
+export function layout({ title, description, path, base, image, body, bodyClass = '', user = null, owner = false, bare = false }) {
   const classes = [bodyClass, user?.reduce_motion ? 'calm' : '', user?.blur_spoilers ? 'blur-spoilers' : ''].filter(Boolean).join(' ');
   const url = base + path;
   const img = image ? base + image : base + '/og/home.png';
@@ -50,6 +50,7 @@ ${bare ? '' : html`<header class="nav glass">
     <a href="/#daily">Daily Battle</a>
     <a href="/adda/cinema-adda">Fan Adda</a>
     <a href="/guidelines">Guidelines</a>
+    ${owner ? html`<a href="/mod" ${path === '/mod' ? raw('aria-current="page"') : ''}>Dashboard</a>` : ''}
     ${user
       ? html`<a class="nav-me" href="/profile" ${path.startsWith('/u/' + user.handle) ? raw('aria-current="page"') : ''}>${avatar({ displayName: user.display_name, favHero: user.fav_hero }, 'xs')}<span>@${user.handle}</span></a>`
       : html`<a href="/signin">Sign in</a><a class="nav-join" href="/signup">Join</a>`}
@@ -337,11 +338,11 @@ export function guidelines() {
 </article>`;
 }
 
-export function modPage() {
+export function modPage({ owner = false } = {}) {
   return html`
-<section class="section mod">
+<section class="section mod" ${owner ? raw('data-owner') : ''}>
   <h1>Owner dashboard</h1>
-  <form class="mod-login poster-card"><label>Moderator token <input type="password" name="token" autocomplete="off" required></label><button type="button" class="btn ghost" data-show-token aria-pressed="false">Show token</button><button class="btn" type="submit">Open dashboard</button></form>
+  <form class="mod-login poster-card" ${owner ? raw('hidden') : ''}><label>Moderator token <input type="password" name="token" autocomplete="off" required></label><button type="button" class="btn ghost" data-show-token aria-pressed="false">Show token</button><button class="btn" type="submit">Open dashboard</button></form>
   <div class="mod-stats" hidden>
     <p class="stats-updated" role="status"></p>
     <div class="stat-grid" data-tiles></div>

@@ -426,10 +426,12 @@
         if (err.status === 401) { clearInterval(statsTimer); statsTimer = null; statsBox.hidden = true; }
       }
     }
-    login.addEventListener('submit', (e) => {
-      e.preventDefault(); token = login.token.value; refresh(); loadStats();
+    function openDashboard() {
+      refresh(); loadStats();
       clearInterval(statsTimer); statsTimer = setInterval(() => { if (!document.hidden) loadStats(); }, 30_000);
-    });
+    }
+    login.addEventListener('submit', (e) => { e.preventDefault(); token = login.token.value; openDashboard(); });
+    if ($('.mod[data-owner]')) openDashboard(); // the owner's signed-in account opens it without a token
 
   }
 
