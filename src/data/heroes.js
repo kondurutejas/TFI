@@ -111,7 +111,7 @@ export const DIRECTORY = [
 import fs from 'node:fs';
 const PHOTO_DIR = new URL('../../public/portraits/photos/', import.meta.url);
 const photoFor = (slug) => {
-  for (const ext of ['jpg', 'png']) if (fs.existsSync(new URL(`${slug}.${ext}`, PHOTO_DIR))) return `/portraits/photos/${slug}.${ext}`;
+  for (const ext of ['webp', 'jpg', 'png']) if (fs.existsSync(new URL(`${slug}.${ext}`, PHOTO_DIR))) return `/portraits/photos/${slug}.${ext}`;
   return null;
 };
 export const HEROES = [
@@ -203,7 +203,7 @@ export const HISTORY = [
 export const LIMITS = { bodyMax: 500, aliasMin: 2, aliasMax: 24, reportReasonMax: 200 };
 
 /**
- * Optional photographs, all from Wikimedia Commons under free licences (verified via the Commons API).
+ * Optional photographs, from Wikimedia Commons or the cited film-still sources.
  * `npm run fetch-photos` downloads 600px versions into public/portraits/photos/. A hero uses its photo
  * only when the file exists; otherwise the engraved SVG plate is shown. Credits render on the
  * guidelines page and under each club header.
@@ -211,12 +211,12 @@ export const LIMITS = { bodyMax: 500, aliasMin: 2, aliasMax: 24, reportReasonMax
 export const PHOTOS = {
   'allu-arjun': { title: 'Allu Arjun at Pushpa 2 The Rule meet.jpg', author: 'Bollywood Hungama', license: 'CC BY 3.0' },
   'pawan-kalyan': { title: 'Pawan Kalyan at Janasena meeting in 2019 (2).jpg', author: 'Ready 2 Release', license: 'CC BY 3.0' },
-  'mahesh-babu': { title: 'Mahesh Babu in Spyder (cropped).jpg', author: 'princemahesh.com', license: 'CC BY-SA 4.0' },
+  'mahesh-babu': { title: 'Mahesh Babu as Rudhra in Varanasi', publisher: 'The Hollywood Reporter India', source: 'https://www.hollywoodreporterindia.com/features/insight/varanasi-ss-rajamouli-marks-mahesh-babus-birthday-with-actors-look-as-rudhra' },
   'jr-ntr': { title: 'N. T. Rama Rao Jr. in 2021.jpg', author: 'Dani Charles, Silverscreen Media', license: 'CC BY-SA 3.0' },
   'nani': { title: 'Nani at an interview for film companion (cropped).png', author: 'Film Companion South', license: 'CC BY 3.0' },
-  'prabhas': { title: 'Prabhas by Gage Skidmore.jpg', author: 'Gage Skidmore', license: 'CC BY-SA 3.0' },
+  'prabhas': { title: 'Amarendra Baahubali’s palace walk in Baahubali 2', publisher: 'The Independent', source: 'https://www.independent.co.uk/arts-entertainment/films/news/baahubali-2-becomes-highestgrossing-indian-film-box-office-guardians-vol-1-bollywood-a7721231.html' },
   'ram-charan': { title: 'Ram Charan 2024.jpg', author: 'Bollywood Hungama', license: 'CC BY 3.0' },
-  'vijay-deverakonda': { title: 'Vijay Deverakonda at NOTA pressmeet (cropped).jpg', author: 'Dani Charles, silverscreen.in', license: 'CC BY-SA 3.0' },
+  'vijay-deverakonda': { title: 'Vijay Deverakonda in Arjun Reddy', publisher: 'The Indian Express', source: 'https://indianexpress.com/article/entertainment/telugu/revisiting-arjun-reddy-remake-kabir-singh-shahid-kapoor-5783963/' },
   'ravi-teja': { title: 'Ravi Teja in Dhamaka promotions 2022 (cropped).png', author: 'People Media Factory', license: 'CC BY 3.0' },
 };
 export const photoPageUrl = (title) => `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(title.replace(/ /g, '_'))}`;

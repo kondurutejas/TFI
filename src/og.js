@@ -3,7 +3,7 @@ import { Resvg } from '@resvg/resvg-js';
 import { esc } from './html.js';
 import { portraitSvg } from './portrait.js';
 
-const cache = new Map();
+
 const PAPER = '#efe4cf', INK = '#1d1712', TERRA = '#a4553a';
 
 function inner(svg) { return svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>$/, ''); }
@@ -36,10 +36,6 @@ function wrap(text, n) {
   return out.slice(0, 4);
 }
 
-export function ogPng(key, spec) {
-  if (cache.has(key)) return cache.get(key);
-  const png = new Resvg(card(spec), { font: { loadSystemFonts: true }, fitTo: { mode: 'width', value: 1200 } }).render().asPng();
-  if (cache.size > 500) cache.clear();
-  cache.set(key, png);
-  return png;
+export function ogPng(spec) {
+  return new Resvg(card(spec), { font: { loadSystemFonts: true }, fitTo: { mode: 'width', value: 1200 } }).render().asPng();
 }

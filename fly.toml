@@ -12,7 +12,6 @@ primary_region = "bom"   # Mumbai, closest to most Telugu-speaking fans
   BASE_URL = "https://united-tfi.fly.dev"
   TRUST_PROXY = "1"
   DATABASE_PATH = "/data/united-tfi.db"
-  # PUBLIC_LAUNCH = "1"   # uncomment when you want search engines to index the site
 
 # SQLite lives on this volume; it survives deploys and restarts.
 [mounts]
@@ -25,6 +24,11 @@ primary_region = "bom"   # Mumbai, closest to most Telugu-speaking fans
   auto_stop_machines = "stop"
   auto_start_machines = true
   min_machines_running = 1   # one machine only: SQLite + in-memory rate limits are single-instance
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 48
+    hard_limit = 64
 
   [[http_service.checks]]
     grace_period = "10s"

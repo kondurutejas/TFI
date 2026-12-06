@@ -9,7 +9,7 @@ const MIGRATIONS_DIR = path.join(root, 'migrations');
 export function openDb(file = process.env.DATABASE_PATH || path.join(root, 'data', 'united-tfi.db')) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;');
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 100;');
   return db;
 }
 

@@ -18,13 +18,21 @@
   };
 
   async function api(path, opts = {}) {
-    const init = { credentials: 'same-origin', headers: { 'X-UTFI': '1' }, ...opts };
+    const init = { credentials: 'same-origin', signal: AbortSignal.timeout(15000), headers: { 'X-UTFI': '1' }, ...opts };
     if (opts.json !== undefined) { init.method = init.method || 'POST'; init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.json); }
     if (opts.token) init.headers.Authorization = `Bearer ${opts.token}`;
     let res;
     try { res = await fetch(path, init); } catch { throw Object.assign(new Error('Network trouble. Check your connection and retry.'), { status: 0 }); }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status}).`), { status: res.status, data });
+    if (res.ok && !res.headers.get('content-type')?.includes('application/json')) {
+      throw new Error('The server did not confirm the request. Check your sign-in and retry.');
+    }
+    let data;
+    try { data = await res.json(); }
+    catch {
+      if (res.ok) throw new Error('The response was incomplete. Please retry.');
+      data = {};
+    }
+    if (!res.ok) throw Object.assign(new Error(data.error || ({ 401: 'Sign in again, then retry.', 429: 'Please try again shortly.', 503: 'Please try again shortly.' }[res.status]) || `Request failed (${res.status}).`), { status: res.status, data });
     return data;
   }
 
@@ -155,7 +163,7 @@
     // alias
     const aliasB = $('[data-alias]', form);
     const showAlias = (a) => { me = a; aliasB.textContent = a || 'a random fan name (assigned on your first post)'; };
-    api('/api/me').then(d => showAlias(d.alias)).catch(() => showAlias(null));
+    showAlias(null);
     $('[data-edit-alias]', form).addEventListener('click', (e) => {
       const wrap = e.target.closest('.alias');
       if (wrap.querySelector('input')) return;
@@ -164,8 +172,11 @@
       const row = el('span', { class: 'alias-edit' }, input, ' ', save);
       wrap.append(row); input.focus();
       const done = async () => {
+        if (save.disabled) return;
+        save.disabled = true; save.textContent = 'Saving…';
         try { const d = await api('/api/me', { json: { alias: input.value } }); showAlias(d.alias); row.remove(); setMsg('Name updated. New posts will use it.'); }
         catch (err) { setMsg(err.message, true); }
+        finally { save.disabled = false; save.textContent = 'Save'; }
       };
       save.addEventListener('click', done);
       input.addEventListener('keydown', (k) => { if (k.key === 'Enter') { k.preventDefault(); done(); } if (k.key === 'Escape') row.remove(); });
@@ -203,13 +214,17 @@
     }
 
     function confirmDelete(btn, m) {
-      const box = el('span', { class: 'inline-confirm' }, 'Delete for everyone? ',
+      const box = el('span', { class: 'inline-confirm', role: 'group', 'aria-label': 'Confirm message deletion' }, 'Delete this message? ',
         el('button', { type: 'button', class: 'link', text: 'Yes, delete', onclick: async () => {
-          try { await api(`/api/messages/${m.id}`, { method: 'DELETE' }); setMsg('Deleted.'); load(); }
+          const controls = $$('button', box);
+          controls.forEach(control => { control.disabled = true; });
+          setMsg('Deleting…');
+          try { await api(`/api/messages/${m.id}`, { method: 'DELETE' }); openPanel = null; setMsg('Deleted.'); await load(); ta.focus(); }
           catch (err) { setMsg(err.message, true); }
+          finally { controls.forEach(control => { control.disabled = false; }); }
         } }), ' ',
-        el('button', { type: 'button', class: 'link', text: 'Keep', onclick: () => { box.replaceWith(btn); openPanel = null; } }));
-      btn.replaceWith(box); openPanel = m.id;
+        el('button', { type: 'button', class: 'link', text: 'Keep', onclick: () => { box.replaceWith(btn); openPanel = null; btn.focus(); } }));
+      btn.replaceWith(box); openPanel = m.id; box.lastElementChild.focus();
     }
 
     function reportPanel(btn, m) {
@@ -217,10 +232,14 @@
         ...['Personal attack or harassment', 'Hate or slur', 'Spoiler outside the Spoiler Room', 'Spam', 'Personal information', 'Something else'].map(r => el('option', { value: r, text: r })));
       const box = el('span', { class: 'inline-confirm' }, sel, ' ',
         el('button', { type: 'button', class: 'link', text: 'Send report', onclick: async () => {
-          try { await api(`/api/messages/${m.id}/report`, { json: { reason: sel.value } }); box.replaceWith(el('span', { text: 'Reported. Thanks — a moderator will review it.' })); openPanel = null; }
+          const controls = $$('button', box);
+          controls.forEach(control => { control.disabled = true; });
+          setMsg('Sending report…');
+          try { await api(`/api/messages/${m.id}/report`, { json: { reason: sel.value } }); box.replaceWith(el('span', { text: 'Reported' })); setMsg('Report sent to the moderator queue.'); openPanel = null; }
           catch (err) { setMsg(err.message, true); }
+          finally { controls.forEach(control => { control.disabled = false; }); }
         } }), ' ',
-        el('button', { type: 'button', class: 'link', text: 'Cancel', onclick: () => { box.replaceWith(btn); openPanel = null; } }));
+        el('button', { type: 'button', class: 'link', text: 'Cancel', onclick: () => { box.replaceWith(btn); openPanel = null; btn.focus(); } }));
       btn.replaceWith(box); openPanel = m.id; sel.focus();
     }
 
@@ -229,7 +248,8 @@
       if (s === sig) { feed.querySelectorAll('time').forEach(t => { t.textContent = ago(Date.parse(t.dateTime)); }); return; }
       if (openPanel != null) return; // don't yank an open delete/report panel; next poll will refresh
       sig = s;
-      const tops = messages.filter(m => !m.parentId);
+      const ids = new Set(messages.map(m => m.id));
+      const tops = messages.filter(m => !ids.has(m.parentId));
       const kids = new Map();
       messages.filter(m => m.parentId).forEach(m => { if (!kids.has(m.parentId)) kids.set(m.parentId, []); kids.get(m.parentId).push(m); });
       const frag = document.createDocumentFragment();
@@ -249,7 +269,7 @@
       try {
         const d = await api(`/api/messages?room=${encodeURIComponent(key)}`);
         failures = 0;
-        if (d.me && !me) showAlias(d.me);
+        if (d.me !== me) showAlias(d.me);
         render(d.messages);
       } catch (err) {
         failures++;
@@ -270,23 +290,29 @@
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (submit.disabled) return;
       const body = ta.value.trim();
       const side = sides ? form.side.value : undefined;
       if (!body) { setMsg('Write something first.', true); ta.focus(); return; }
       if ([...body].length > ta.maxLength) { setMsg(`Keep it under ${ta.maxLength} characters.`, true); return; }
       if (sides && !side) { setMsg('Pick your corner before posting.', true); $('.corners input', form).focus(); return; }
-      submit.disabled = true; submit.textContent = 'Posting…'; setMsg('');
+      ta.readOnly = true; submit.disabled = true; submit.textContent = 'Posting…'; setMsg('');
       try {
-        await api('/api/messages', { json: { room: key, body, side, parentId: replyTo ? replyTo.id : undefined } });
+        const post = { room: key, body, side, parentId: replyTo?.id };
+        const fingerprint = JSON.stringify(post);
+        const previous = JSON.parse(sessionStorage.getItem(draftKey + ':attempt') || 'null');
+        const requestId = previous?.fingerprint === fingerprint ? previous.requestId : crypto.randomUUID();
+        sessionStorage.setItem(draftKey + ':attempt', JSON.stringify({ fingerprint, requestId }));
+        await api('/api/messages', { json: { ...post, requestId } });
+        sessionStorage.removeItem(draftKey + ':attempt');
         ta.value = ''; sessionStorage.removeItem(draftKey); updateCount(); setReply(null);
         setMsg('Posted.');
-        if (!me) api('/api/me').then(d => showAlias(d.alias));
         await load();
         feed.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: reduceMQ.matches ? 'auto' : 'smooth' });
       } catch (err) {
         setMsg(err.message, true); // draft stays in the box
       } finally {
-        submit.disabled = false; submit.textContent = 'Post';
+        ta.readOnly = false; submit.disabled = false; submit.textContent = 'Post';
       }
     });
 
@@ -312,21 +338,37 @@
       msg.textContent = p.mine == null ? `${total} fan${total === 1 ? '' : 's'} voted so far. Tap to vote.` : `${total} fan${total === 1 ? '' : 's'} voted. You can switch sides until midnight IST.`;
     }
     $$('.poll-opt', form).forEach(b => b.addEventListener('click', async () => {
+      const options = $$('.poll-opt', form);
+      options.forEach(option => { option.disabled = true; });
+      msg.textContent = 'Saving vote…';
       try { paint(await api('/api/poll', { json: { key, choice: Number(b.dataset.choice) } })); }
       catch (err) { if (err.data?.poll) paint(err.data.poll); msg.textContent = err.message; }
+      finally { options.forEach(option => { option.disabled = false; }); }
     }));
-    api('/api/poll').then(paint).catch(err => { msg.textContent = `Couldn’t load totals: ${err.message}`; });
+    const options = $$('.poll-opt', form);
+    options.forEach(option => { option.disabled = true; });
+    api('/api/poll').then(paint).catch(err => { msg.textContent = `Couldn’t load totals: ${err.message}`; })
+      .finally(() => options.forEach(option => { option.disabled = false; }));
   }
 
   /* ================= moderation ================= */
   function initMod() {
     const login = $('.mod-login'); if (!login) return;
     const list = $('.mod-list'), msg = $('.mod .form-msg');
-    let token = sessionStorage.getItem('utfi:mod') || '';
+    let token = '';
+    $('[data-show-token]', login).addEventListener('click', e => {
+      const show = login.token.type === 'password';
+      login.token.type = show ? 'text' : 'password';
+      e.target.textContent = show ? 'Hide token' : 'Show token';
+      e.target.setAttribute('aria-pressed', String(show));
+    });
     async function refresh() {
+      const submit = $('button[type=submit]', login);
+      if (submit.disabled) return;
+      submit.disabled = true; msg.textContent = 'Loading queue…';
       try {
         const { reports } = await api('/api/mod/reports', { token });
-        sessionStorage.setItem('utfi:mod', token);
+        login.token.value = '';
         login.hidden = true;
         msg.textContent = reports.length ? `${reports.length} open report${reports.length === 1 ? '' : 's'}.` : 'Queue is clear.';
         const seen = new Set();
@@ -338,13 +380,40 @@
             el('button', { class: 'btn', type: 'button', text: 'Hide message', onclick: () => act(r.message_id, 'hide') }),
             el('button', { class: 'btn ghost', type: 'button', text: 'Dismiss', onclick: () => act(r.message_id, 'dismiss') })))));
       } catch (err) { login.hidden = false; msg.textContent = err.message; }
+      finally { submit.disabled = false; }
     }
-    async function act(id, action) { try { await api(`/api/mod/messages/${id}`, { json: { action }, token }); refresh(); } catch (e) { msg.textContent = e.message; } }
+    async function act(id, action) {
+      if (action === 'hide' && !window.confirm('Hide this message from its room?')) return;
+      const controls = $$('button', list);
+      controls.forEach(control => { control.disabled = true; });
+      msg.textContent = 'Updating report…';
+      try { await api(`/api/mod/messages/${id}`, { json: { action }, token }); await refresh(); }
+      catch (e) { msg.textContent = e.message; }
+      finally { controls.forEach(control => { control.disabled = false; }); }
+    }
     login.addEventListener('submit', (e) => { e.preventDefault(); token = login.token.value; refresh(); });
-    if (token) refresh();
+
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    const menu = $('.menu-toggle'), nav = $('#site-nav'), narrow = matchMedia('(max-width: 760px)');
+    function closeMenu() {
+      menu.hidden = !narrow.matches;
+      nav.hidden = narrow.matches;
+      menu.setAttribute('aria-expanded', 'false');
+    }
+    closeMenu();
+    narrow.addEventListener('change', closeMenu);
+    menu.addEventListener('click', () => {
+      nav.hidden = !nav.hidden;
+      menu.setAttribute('aria-expanded', String(!nav.hidden));
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && narrow.matches && !nav.hidden) { closeMenu(); menu.focus(); }
+    });
+    document.addEventListener('click', e => {
+      if (narrow.matches && (!e.target.closest('.nav') || e.target.closest('#site-nav a'))) closeMenu();
+    });
     initScroll(); initTicker(); initShare(); initSearch(); initPicker(); initPoll(); initMod();
     $$('.room').forEach(initRoom);
   });

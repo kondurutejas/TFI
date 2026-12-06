@@ -10,7 +10,7 @@
 - **Interval Fight Club.** Pick two heroes and a topic (`#EntryScene`, `#IntervalBang`, `#DialogueDelivery`, `#BirthdayDP`, `#ComebackPost`), choose your corner, and argue it out. Jr NTR vs. Ram Charan and Ram Charan vs. Jr NTR share one room.
 - **Daily Battle.** A new poll every day at midnight IST. One vote per fan, changeable until the day ends.
 - **Adda rooms.** A spoiler-free Cinema Adda and a separate Spoiler Room.
-- **Anonymous by default.** No sign-up. Fans get a random alias (e.g. `WhistleFan42`) they can rename. Only a hash of the session cookie is stored.
+- **Private owner workspace.** Cloudflare Access authenticates the owner. Inside the site, fans get a random alias (e.g. `WhistleFan42`) they can rename. Only a hash of the session cookie is stored.
 - **Moderation.** Fans can delete their own posts or report others. Moderators review reports at `/mod`.
 - **Social previews.** Each club and fight generates its own PNG share card.
 
@@ -30,7 +30,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:4321. The SQLite database is created at `data/united-tfi.db` and migrations run automatically at startup.
+The server listens on http://localhost:4321. Private routes return 503 until owner access is configured. For interactive development, put a private Access-protected hostname in front of the local origin. The SQLite database is created at `data/united-tfi.db` and migrations run automatically at startup.
 
 ### Scripts
 
@@ -38,23 +38,26 @@ Open http://localhost:4321. The SQLite database is created at `data/united-tfi.d
 | --- | --- |
 | `npm run dev` | Start the server and restart on file changes |
 | `npm start` | Start the server |
-| `npm test` | Run the end-to-end API tests |
+| `npm test` | Run the end-to-end API and access tests |
+| `npm run test:capacity` | Exercise a disposable loopback origin with 1–96 clients, 200 messages per room and a mix of owner and denied requests |
 | `npm run migrate` | Apply pending database migrations manually |
 | `npm run fetch-photos` | Download hero photos from Wikimedia Commons and re-check their licences |
 
 ### Environment variables
 
-All are optional for local development.
+Private routes require all three Access settings in every environment.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `4321` | Port to listen on |
 | `BASE_URL` | `http://localhost:$PORT` | Public URL, used in links and share cards |
 | `DATABASE_PATH` | `data/united-tfi.db` | SQLite file location |
-| `MOD_TOKEN` | *(unset)* | Bearer token for the moderator queue. If unset, `/mod` is disabled |
-| `PUBLIC_LAUNCH` | *(unset)* | Set to `1` to let search engines index the site |
+| `MOD_TOKEN` | *(unset)* | Bearer token for the moderator queue. If unset, moderator API access is disabled |
+| `ACCESS_ISSUER` | required | Exact HTTPS Cloudflare Access team origin |
+| `ACCESS_AUDIENCE` | required | Access application audience tag |
+| `ACCESS_OWNER_SUB` | required | Exact stable subject from the owner’s verified application token |
 | `TRUST_PROXY` | *(unset)* | Set to `1` behind exactly one proxy (e.g. Fly.io) so rate limits use the real client IP |
-| `NODE_ENV` | *(unset)* | `production` enables secure cookies, HSTS and static caching |
+| `NODE_ENV` | *(unset)* | `production` enables secure cookies, HSTS and aggregate request metrics |
 
 ## Project structure
 
@@ -85,7 +88,15 @@ fly secrets set MOD_TOKEN=$(openssl rand -hex 32)
 fly deploy
 ```
 
-Keep it to a single machine: SQLite and the in-memory rate limiter are single-instance. Uncomment `PUBLIC_LAUNCH = "1"` in `fly.toml` when you are ready for search engines.
+Use one Fly Machine with its mounted SQLite volume and one database connection. A second machine with its own volume would have different posts and votes.
+
+### Private launch settings
+
+1. Put a verified custom HTTPS hostname behind a Cloudflare Access self-hosted application covering the whole hostname. Use a single allow policy for the owner through a verified identity provider, require MFA and disable open enrollment and alternate login methods. Apply equivalent coverage and separate audiences to preview environments.
+2. Set the three Access settings on Fly. Obtain the owner subject from a verified human application token. Set `BASE_URL` to the protected hostname and provision Fly TLS for the origin. Keep moderator and provider secrets outside the repository.
+3. Bypass shared caching for the entire site and purge any previously public cache entries. The origin verifies Access assertions before all files and routes except the minimal health probe. An unsigned request directly to the Fly hostname is denied. There is no public storage service in the repository.
+4. Configure edge rate limiting for unauthenticated traffic using the controls available on the account. Fly request concurrency is configured at 48 soft and 64 hard. Check Fly Metrics for CPU, RAM, latency, errors and bandwidth. The app also emits minute-level status counts, mean/max latency and resident memory to logs. Verify account allowances and volume headroom before any scaling change.
+5. Before launch, verify real owner sign-in and MFA, rejection of a second account and signed-out access on the custom domain, default Fly hostname and every preview. Repeat against private images and APIs. The local test suite uses ephemeral signing keys.
 
 ## Security
 

@@ -2,7 +2,7 @@
   "name": "united-tfi",
   "version": "1.0.0",
   "private": true,
-  "description": "United TFI \u2014 a fan community for the Telugu Film Industry.",
+  "description": "United TFI — a fan community for the Telugu Film Industry.",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -12,10 +12,12 @@
     "start": "node --no-warnings src/server.js",
     "dev": "node --no-warnings --watch src/server.js",
     "test": "node --no-warnings --test test/*.test.js",
-    "fetch-photos": "node --no-warnings scripts/fetch-photos.js"
+    "fetch-photos": "node --no-warnings scripts/fetch-photos.js",
+    "test:capacity": "node --no-warnings test/local-capacity.js"
   },
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
-    "express": "^5.1.0"
+    "express": "^5.1.0",
+    "jose": "6.2.18"
   }
 }

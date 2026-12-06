@@ -3,3 +3,11 @@ data
 *.db*
 .claude
 test
+
+.git
+.env*
+.aws
+.codex
+.agents
+*.pem
+*.key

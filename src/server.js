@@ -7,18 +7,18 @@ import { HERO_BY_SLUG, TOPIC_BY_SLUG, ADDA_ROOMS, DAILY_POLLS, LIMITS, FEATURED 
 import { parseRoom, parsePair, fightPath, sortPair } from './rooms.js';
 import { hit } from './ratelimit.js';
 import { portraitSvg } from './portrait.js';
-import { ogPng } from './og.js';
+import { preview } from './preview.js';
+import { ownerAccess } from './access.js';
 import * as V from './views.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROD = process.env.NODE_ENV === 'production';
 const PORT = Number(process.env.PORT || 4321);
 const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
-const IS_PUBLIC = process.env.PUBLIC_LAUNCH === '1'; // keeps noindex on until explicitly launched
 const MOD_TOKEN = process.env.MOD_TOKEN || '';
 const COOKIE = 'utfi_sid';
 
-export function createApp(db = openDb()) {
+export function createApp(db = openDb(), accessOptions) {
   migrate(db);
   const app = express();
   app.disable('x-powered-by');
@@ -32,7 +32,8 @@ export function createApp(db = openDb()) {
     list: db.prepare(`SELECT id, fan_id, alias, body, side, parent_id, created_at, deleted_at, hidden_at
                       FROM messages WHERE room = ? ORDER BY id DESC LIMIT 200`),
     msg: db.prepare('SELECT * FROM messages WHERE id = ?'),
-    add: db.prepare('INSERT INTO messages (room, fan_id, alias, body, side, parent_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    add: db.prepare('INSERT INTO messages (room, fan_id, alias, body, side, parent_id, created_at, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+    retry: db.prepare('SELECT * FROM messages WHERE request_id = ?'),
     del: db.prepare('UPDATE messages SET deleted_at = ? WHERE id = ? AND fan_id = ? AND deleted_at IS NULL'),
     report: db.prepare('INSERT OR IGNORE INTO reports (message_id, fan_id, reason, created_at) VALUES (?, ?, ?, ?)'),
     vote: db.prepare(`INSERT INTO votes (poll_key, fan_id, choice, updated_at) VALUES (?, ?, ?, ?)
@@ -49,17 +50,51 @@ export function createApp(db = openDb()) {
   /* ---------- security headers ---------- */
   app.use((req, res, next) => {
     res.set({
+      'Cache-Control': 'private, no-store',
       'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     });
-    if (!IS_PUBLIC) res.set('X-Robots-Tag', 'noindex, nofollow');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
     if (PROD) res.set('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
 
-  app.use(express.static(path.join(root, 'public'), { maxAge: PROD ? '1h' : 0 }));
+  if (PROD) {
+    let counts = {}, total = 0, duration = 0, slowest = 0;
+    app.use((req, res, next) => {
+      const start = performance.now();
+      res.once('finish', () => {
+        const ms = performance.now() - start;
+        counts[res.statusCode] = (counts[res.statusCode] || 0) + 1;
+        total++; duration += ms; slowest = Math.max(slowest, ms);
+      });
+      next();
+    });
+    setInterval(() => {
+      console.log(JSON.stringify({ event: 'http_minute', requests: total, statuses: counts,
+        meanMs: Math.round(duration / (total || 1)), maxMs: Math.round(slowest), rssBytes: process.memoryUsage.rss() }));
+      counts = {}; total = 0; duration = 0; slowest = 0;
+    }, 60_000).unref();
+  }
+  app.get('/healthz', (_req, res) => res.type('text').send('ok'));
+  let active = 0;
+  app.use((req, res, next) => {
+    if (active >= 64) return res.status(503).set('Retry-After', '1').send('Please try again shortly.');
+    active++;
+    res.once('close', () => { active--; });
+    next();
+  });
+  app.use(ownerAccess(accessOptions));
+  app.use(express.static(path.join(root, 'public'), { cacheControl: false }));
+
+
+  app.get('/portraits/photos/:slug.:ext', (req, res, next) => {
+    const hero = HERO_BY_SLUG.get(req.params.slug);
+    if (!hero?.photo?.endsWith('.webp') || !['jpg', 'png'].includes(req.params.ext)) return next();
+    res.redirect(301, hero.photo);
+  });
 
   /* ---------- fan identity (anonymous, cookie-based) ---------- */
   const hash = (t) => crypto.createHash('sha256').update(t).digest('hex');
@@ -122,15 +157,22 @@ export function createApp(db = openDb()) {
     res.json({ alias });
   });
 
+  // Only the last browser's feed per room is retained. Each write invalidates that room.
+  const feeds = new Map();
   api.get('/messages', (req, res) => {
     const room = parseRoom(req.query.room);
     if (!room) return res.status(404).json({ error: 'No such room.' });
     const f = fan(req, res, false);
+    const cached = feeds.get(room.key);
+    if (cached && cached.fanId === f?.id && cached.alias === f?.alias && cached.until > Date.now()) {
+      return res.type('json').send(cached.json);
+    }
     const rows = q.list.all(room.key).reverse();
     const live = new Set(rows.filter(m => !m.deleted_at && !m.hidden_at).map(m => m.id));
+    const parents = new Set(rows.filter(m => live.has(m.id)).map(m => m.parent_id));
     const messages = rows
       // drop removed messages unless a visible reply still hangs off them (then show a tombstone)
-      .filter(m => live.has(m.id) || rows.some(c => c.parent_id === m.id && live.has(c.id)))
+      .filter(m => live.has(m.id) || parents.has(m.id))
       .map(m => {
         const gone = !live.has(m.id);
         return {
@@ -140,7 +182,10 @@ export function createApp(db = openDb()) {
           mine: !!f && m.fan_id === f.id && !gone,
         };
       });
-    res.json({ room: room.key, messages, me: f?.alias || null });
+    const json = JSON.stringify({ room: room.key, messages, me: f?.alias || null });
+    if (!cached && feeds.size >= 16) feeds.delete(feeds.keys().next().value);
+    feeds.set(room.key, { fanId: f?.id, alias: f?.alias, until: Date.now() + 4000, json });
+    res.type('json').send(json);
   });
 
   api.post('/messages', (req, res) => {
@@ -161,11 +206,21 @@ export function createApp(db = openDb()) {
       if (!p || p.room !== room.key || p.deleted_at || p.hidden_at) return res.status(400).json({ error: 'That message is no longer here to reply to.' });
       if (p.parent_id) parentId = p.parent_id; // keep threads one level deep
     }
+    const requestId = req.body?.requestId ?? null;
+    if (requestId !== null) {
+      if (typeof requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(requestId)) return res.status(400).json({ error: 'Invalid submission ID.' });
+      const prior = q.retry.get(requestId);
+      if (prior) {
+        if (prior.body !== body || prior.room !== room.key || prior.side !== side || prior.parent_id !== parentId) return res.status(409).json({ error: 'This submission ID has already been used.' });
+        return res.json({ id: prior.id });
+      }
+    }
     const f = fan(req, res, true);
     for (const [k, n, w] of [[`post:${f.id}`, 1, 3000], [`post:${f.id}`, 6, 60_000], [`postip:${ip(req)}`, 20, 60_000]]) {
       const r = hit(`${k}:${w}`, n, w); if (!r.ok) return limited(res, r);
     }
-    const info = q.add.run(room.key, f.id, f.alias, body, side, parentId, Date.now());
+    const info = q.add.run(room.key, f.id, f.alias, body, side, parentId, Date.now(), requestId);
+    feeds.delete(room.key);
     res.status(201).json({ id: Number(info.lastInsertRowid) });
   });
 
@@ -175,6 +230,7 @@ export function createApp(db = openDb()) {
     if (!m || m.deleted_at) return res.status(404).json({ error: 'Message not found.' });
     if (!f || m.fan_id !== f.id) return res.status(403).json({ error: 'You can only delete your own messages.' });
     q.del.run(Date.now(), m.id, f.id);
+    feeds.delete(m.room);
     res.json({ ok: true });
   });
 
@@ -219,7 +275,7 @@ export function createApp(db = openDb()) {
   const modAuth = (req, res, next) => {
     const t = (req.get('authorization') || '').replace(/^Bearer /, '');
     const r = hit(`mod:${ip(req)}`, 30, 60_000); if (!r.ok) return limited(res, r);
-    if (!MOD_TOKEN || t.length !== MOD_TOKEN.length || !crypto.timingSafeEqual(Buffer.from(t), Buffer.from(MOD_TOKEN)))
+    if (!MOD_TOKEN || Buffer.byteLength(t) !== Buffer.byteLength(MOD_TOKEN) || !crypto.timingSafeEqual(Buffer.from(t), Buffer.from(MOD_TOKEN)))
       return res.status(401).json({ error: 'Moderator token required.' });
     next();
   };
@@ -228,9 +284,17 @@ export function createApp(db = openDb()) {
     const m = q.msg.get(Number(req.params.id) || 0);
     if (!m) return res.status(404).json({ error: 'Message not found.' });
     const action = req.body?.action;
-    if (action === 'hide') q.hide.run(Date.now(), m.id);
-    else if (action !== 'dismiss') return res.status(400).json({ error: 'Unknown action.' });
-    q.resolve.run(Date.now(), action, m.id);
+    if (!['hide', 'dismiss'].includes(action)) return res.status(400).json({ error: 'Unknown action.' });
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (action === 'hide') q.hide.run(Date.now(), m.id);
+      q.resolve.run(Date.now(), action, m.id);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+    feeds.delete(m.room);
     res.json({ ok: true });
   });
 
@@ -241,9 +305,16 @@ export function createApp(db = openDb()) {
   app.get('/portraits/:slug.svg', (req, res, next) => {
     const h = HERO_BY_SLUG.get(req.params.slug);
     if (!h || !h.featured) return next(); // directory heroes are text-only by design
-    res.type('image/svg+xml').set('Cache-Control', 'public, max-age=86400').send(portraitSvg(h));
+    res.type('image/svg+xml').send(portraitSvg(h));
   });
-  const sendPng = (res, key, spec) => res.type('image/png').set('Cache-Control', 'public, max-age=86400').send(ogPng(key, spec));
+  const sendPng = async (res, key, spec) => {
+    try {
+      const png = await preview(key, spec);
+      if (png?.retryAfter) return res.status(429).set('Retry-After', String(png.retryAfter)).send('Please try again shortly.');
+      if (png) return res.type('image/png').send(png);
+    } catch { /* The worker is released on failure so another request can retry. */ }
+    return res.status(503).set('Retry-After', '2').send('Please try again shortly.');
+  };
   app.get('/og/home.png', (req, res) => sendPng(res, 'home', { kicker: 'Telugu cinema fan community', title: 'Nine fan clubs. One interval fight.', sub: 'Pick a side. Bring a scene.', heroes: [] }));
   app.get('/og/club/:slug.png', (req, res, next) => {
     const h = HERO_BY_SLUG.get(req.params.slug); if (!h) return next();
@@ -257,13 +328,18 @@ export function createApp(db = openDb()) {
   });
 
   /* ---------- pages ---------- */
-  const page = (res, { status = 200, ...o }) => res.status(status).type('html').send(String(V.layout({ base: BASE_URL, isPublic: IS_PUBLIC, ...o })));
+  const page = (res, { status = 200, ...o }) => res.status(status).type('html').send(String(V.layout({ base: BASE_URL, ...o })));
 
-  app.get('/', (req, res) => page(res, {
+  let homeDate, homeBody;
+  app.get('/', (req, res) => {
+    const poll = todayPoll();
+    if (homeDate !== poll.key) { homeBody = V.home({ base: BASE_URL, poll }); homeDate = poll.key; }
+    return page(res, {
     title: 'United TFI — TFI Baagundali.', path: '/', image: '/og/home.png', bodyClass: 'home',
     description: 'A fan community for Telugu cinema. Find your hero’s fan club, start an Interval Fight, and vote in the Daily Battle.',
-    body: V.home({ base: BASE_URL, poll: todayPoll() }),
-  }));
+    body: homeBody,
+    });
+  });
 
   app.get('/clubs', (req, res) => page(res, {
     title: 'All fan clubs — United TFI', path: '/clubs', description: 'Search every Telugu hero’s fan club on United TFI.', body: V.directory(),
@@ -310,18 +386,21 @@ export function createApp(db = openDb()) {
 
   app.get('/guidelines', (req, res) => page(res, { title: 'Privacy & community guidelines — United TFI', path: '/guidelines', description: 'Challenge the take. Respect the fan. What United TFI stores and how deletion works.', body: V.guidelines() }));
   app.get('/mod', (req, res) => page(res, { title: 'Moderator queue — United TFI', path: '/mod', description: 'Moderators only.', body: V.modPage() }));
-  app.get('/healthz', (req, res) => { db.prepare('SELECT 1').get(); res.type('text').send('ok'); });
-  app.get('/robots.txt', (req, res) => res.type('text').send(IS_PUBLIC ? 'User-agent: *\nAllow: /\nDisallow: /mod\n' : 'User-agent: *\nDisallow: /\n'));
+  app.get('/robots.txt', (req, res) => res.type('text').send('User-agent: *\nDisallow: /\n'));
 
   app.use((req, res) => page(res, { status: 404, title: 'Not found — United TFI', path: req.path, description: 'Page not found.', body: V.notFound() }));
   app.use((err, req, res, next) => {
-    console.error(err);
     if (err.type === 'entity.parse.failed' || err.type === 'entity.too.large') return res.status(400).json({ error: 'Bad request.' });
+    if (err.errcode === 5 || err.errcode === 6) return res.status(503).set('Retry-After', '1').json({ error: 'Please try again shortly.' });
+    console.error(err.code || err.name);
     res.status(500).json({ error: 'Something broke backstage. Please retry.' });
   });
   return app;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  createApp().listen(PORT, () => console.log(`United TFI on ${BASE_URL}${MOD_TOKEN ? '' : '  (MOD_TOKEN not set: moderator queue disabled)'}`));
+  const server = createApp().listen(PORT, () => console.log(`United TFI on ${BASE_URL}${MOD_TOKEN ? '' : '  (MOD_TOKEN not set: moderator queue disabled)'}`));
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 15_000;
+  server.setTimeout(20_000);
 }

@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
+import { identity } from './identity.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,10 +12,11 @@ const { openDb } = await import('../src/db.js');
 const { resetLimits } = await import('../src/ratelimit.js');
 const { HERO_BY_SLUG, DIRECTORY } = await import('../src/data/heroes.js');
 
-let server, base, dir;
+let server, base, dir, auth;
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'utfi-'));
-  const app = createApp(openDb(path.join(dir, 'test.db')));
+  auth = await identity();
+  const app = createApp(openDb(path.join(dir, 'test.db')), auth.options);
   await new Promise(r => { server = app.listen(0, r); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -23,7 +25,7 @@ after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); 
 class Fan {
   cookie = '';
   async req(p, { method = 'GET', json, headers = {} } = {}) {
-    const h = { ...headers };
+    const h = { 'cf-access-jwt-assertion': auth.token, ...headers };
     if (this.cookie) h.cookie = this.cookie;
     if (method !== 'GET') { h['x-utfi'] = h['x-utfi'] ?? '1'; }
     if (json !== undefined) h['content-type'] = 'application/json';
@@ -87,8 +89,8 @@ test('rivalry: canonical URL, corners, shared history, topic isolation', async (
   assert.match(page.body, /<title>Jr NTR vs\. Ram Charan · #EntryScene — Interval Fight Club<\/title>/);
   assert.match(page.body, /og:title" content="Jr NTR vs\. Ram Charan · #EntryScene/);
   assert.match(page.body, /og:image" content="[^"]+\/og\/fight\/jr-ntr-vs-ram-charan\/entry-scene\.png"/);
-  assert.match(decodeURIComponent(page.body), /Jr NTR vs\. Ram Charan\. One entrance scene each\. Come defend your pick\./);
-  assert.match(page.body, /x\.com\/intent\/post\?text=/);
+  assert.match(page.body, /data-copy="[^"]+\/fight\/jr-ntr-vs-ram-charan\/entry-scene"/);
+  assert.match(page.body, /Copy link/);
 
   const room = 'fight:jr-ntr~ram-charan:entry-scene';
   const a = new Fan(), b = new Fan();
@@ -195,4 +197,58 @@ test('XSS: message bodies are returned as data, never markup in pages', async ()
   assert.equal(list.at(-1).body, evil); // client renders via textContent
   const ali = await a.req('/api/me', { method: 'POST', json: { alias: '<script>' } });
   assert.equal(ali.status, 400);
+});
+
+test('private origin covers pages, APIs, previews, assets and unknown paths', async () => {
+  const other = await auth.sign('second-person');
+  for (const url of ['/', '/club/nani', '/mod', '/og/home.png', '/api/poll', '/portraits/photos/nani.webp', '/js/site.js', '/missing']) {
+    for (const token of ['', other]) {
+      const response = await fetch(base + url, {headers: {'cf-access-jwt-assertion': token}});
+      assert.equal(response.status, 401);
+      assert.match(response.headers.get('cache-control'), /no-store/);
+      assert.doesNotMatch(await response.text(), /United TFI|Nani|<html/i);
+    }
+  }
+  for (const token of [await auth.sign(auth.options.subject, 1), 'invalid']) {
+    assert.equal((await fetch(base, {headers: {'cf-access-jwt-assertion': token}})).status, 401);
+  }
+});
+test('concurrent delivery of one draft creates a single post', async () => {
+  resetLimits();
+  const fan = new Fan();
+  const send = () => fan.post('club:nani', 'One print only', {requestId: '5cf66c13-8f40-49ff-9092-ed9e93baad67'});
+  const replies = await Promise.all([send(), send()]);
+  assert.deepEqual(replies.map(r => r.status).sort(), [200, 201]);
+  assert.equal(replies[0].body.id, replies[1].body.id);
+});
+
+test('missing access configuration closes private routes and leaves health probe available', async () => {
+  const db = openDb(':memory:');
+  const app = createApp(db, { subject: '' });
+  const listener = await new Promise(resolve => {
+    const local = app.listen(0, '127.0.0.1', () => resolve(local));
+  });
+  const url = 'http://127.0.0.1:' + listener.address().port;
+  try {
+    for (const path of ['/', '/api/messages', '/portraits/photos/nani.webp']) {
+      const response = await fetch(url + path);
+      assert.equal(response.status, 503);
+      assert.equal(await response.text(), 'Private access is unavailable.');
+    }
+    assert.equal(await (await fetch(url + '/healthz')).text(), 'ok');
+  } finally {
+    await new Promise(resolve => listener.close(resolve));
+    db.close();
+  }
+});
+
+test('busy preview renderer sheds competing work and accepts a retry', async () => {
+  resetLimits();
+  const fan = new Fan();
+  const urls = ['/og/home.png', '/og/club/prabhas.png'];
+  const results = await Promise.all(urls.map(url => fan.req(url)));
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 503]);
+  const busy = results.findIndex(r => r.status === 503);
+  assert.ok(results[busy].headers.get('retry-after'));
+  assert.equal((await fan.req(urls[busy])).status, 200);
 });
