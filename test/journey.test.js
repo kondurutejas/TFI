@@ -144,6 +144,20 @@ test('reporting and moderator review', async () => {
   assert.equal((await mod.req('/api/mod/reports', { headers: { authorization: 'Bearer test-mod-token' } })).body.reports.length, 0);
 });
 
+test('owner stats: token only, counts only, online-now sees recent visitors', async () => {
+  resetLimits();
+  const visitor = new Fan(), mod = new Fan();
+  await visitor.post('adda:cinema-adda', 'Counting myself in');
+  assert.equal((await mod.req('/api/mod/stats')).status, 401);
+  assert.equal((await mod.req('/api/mod/stats', { headers: { authorization: 'Bearer wrong-mod-token' } })).status, 401);
+  const s = await mod.req('/api/mod/stats', { headers: { authorization: 'Bearer test-mod-token' } });
+  assert.equal(s.status, 200);
+  assert.ok(s.body.online.total >= 1);
+  assert.ok(s.body.activity.posts >= 1 && s.body.activity.posts24h >= 1);
+  for (const k of ['accounts', 'signedIn', 'signupsPerDay', 'topRooms24h', 'recentSignups']) assert.ok(k in s.body, k);
+  assert.doesNotMatch(JSON.stringify(s.body), /@example|password_hash|scrypt\$|"email"|fan_id|sub"/); // no private data
+});
+
 test('daily poll: one vote per fan, changeable, real totals', async () => {
   resetLimits();
   const a = new Fan(), b = new Fan();

@@ -393,7 +393,43 @@
       catch (e) { msg.textContent = e.message; }
       finally { controls.forEach(control => { control.disabled = false; }); }
     }
-    login.addEventListener('submit', (e) => { e.preventDefault(); token = login.token.value; refresh(); });
+    // owner stats: numbers only, refreshed every 30 seconds while the tab is open
+    const statsBox = $('.mod-stats');
+    let statsTimer = null;
+    const fmt = (n) => Number(n).toLocaleString('en-IN');
+    const tile = (label, value, note) => el('div', { class: 'stat-tile poster-card' },
+      el('span', { class: 'stat-label', text: label }), el('b', { class: 'stat-value', text: fmt(value) }), note ? el('small', { text: note }) : null);
+    async function loadStats() {
+      try {
+        const s = await api('/api/mod/stats', { token });
+        statsBox.hidden = false; $('.mod-queue-h').hidden = false;
+        $('[data-tiles]', statsBox).replaceChildren(
+          tile('Online now', s.online.total, `${s.online.members} signed in · ${s.online.guests} guests · last ${s.online.windowMinutes} min`),
+          tile('Accounts', s.accounts.total, `Google ${s.accounts.google} · X ${s.accounts.x} · Email ${s.accounts.password}`),
+          tile('New accounts', s.accounts.new24h, `last 24 h · ${s.accounts.new7d} this week`),
+          tile('Signed in', s.signedIn.now, `${s.signedIn.signIns24h} sign-ins in 24 h`),
+          tile('Guest fans', s.activity.guests, 'posted, voted or picked a name'),
+          tile('Posts', s.activity.posts, `${s.activity.posts24h} in 24 h by ${s.activity.posters24h} fans`),
+          tile('Daily Battle votes', s.activity.votesToday, 'today'),
+          tile('Open reports', s.activity.openReports));
+        const max = Math.max(1, ...s.signupsPerDay.map(d => d.n));
+        $('[data-bars]', statsBox).replaceChildren(...(s.signupsPerDay.length ? s.signupsPerDay.map(d => el('div', { class: 'bar-row' },
+          el('span', { text: d.day.slice(5) }), el('i', { style: `width:${Math.max(4, (d.n / max) * 100)}%` }), el('b', { text: fmt(d.n) })))
+          : [el('p', { class: 'hint', text: 'No sign-ups yet.' })]));
+        $('[data-rooms]', statsBox).replaceChildren(...(s.topRooms24h.length ? s.topRooms24h.map(r => el('li', {}, el('span', { text: r.room }), el('b', { text: fmt(r.n) })))
+          : [el('li', { class: 'hint', text: 'No posts in the last day.' })]));
+        $('[data-recent]', statsBox).replaceChildren(...(s.recentSignups.length ? s.recentSignups.map(u => el('li', {},
+          el('a', { href: `/u/${u.handle}`, text: `${u.name} (@${u.handle})` }), el('small', { text: `${u.via} · ${new Date(u.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}` })))
+          : [el('li', { class: 'hint', text: 'No accounts yet.' })]));
+        $('.stats-updated', statsBox).textContent = `Updated ${new Date(s.generatedAt).toLocaleTimeString('en-IN')} · refreshes every 30 s`;
+      } catch (err) {
+        if (err.status === 401) { clearInterval(statsTimer); statsTimer = null; statsBox.hidden = true; }
+      }
+    }
+    login.addEventListener('submit', (e) => {
+      e.preventDefault(); token = login.token.value; refresh(); loadStats();
+      clearInterval(statsTimer); statsTimer = setInterval(() => { if (!document.hidden) loadStats(); }, 30_000);
+    });
 
   }
 

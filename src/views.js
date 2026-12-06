@@ -4,7 +4,7 @@ const FEATURED = HEROES.filter(h => h.featured);
 import { fightPath, parseRoom } from './rooms.js';
 import { ACCOUNT_LIMITS } from './accounts.js';
 
-export const ASSET_V = '10';
+export const ASSET_V = '11';
 const RULE = 'Challenge the take. Respect the fan.';
 const heroStyle = (h) => h.palette ? `--hero:${h.palette.base};--hero-deep:${h.palette.deep};--hero-light:${h.palette.light}` : '';
 
@@ -340,8 +340,18 @@ export function guidelines() {
 export function modPage() {
   return html`
 <section class="section mod">
-  <h1>Moderator queue</h1>
-  <form class="mod-login poster-card"><label>Moderator token <input type="password" name="token" autocomplete="off" required></label><button type="button" class="btn ghost" data-show-token aria-pressed="false">Show token</button><button class="btn" type="submit">Open queue</button></form>
+  <h1>Owner dashboard</h1>
+  <form class="mod-login poster-card"><label>Moderator token <input type="password" name="token" autocomplete="off" required></label><button type="button" class="btn ghost" data-show-token aria-pressed="false">Show token</button><button class="btn" type="submit">Open dashboard</button></form>
+  <div class="mod-stats" hidden>
+    <p class="stats-updated" role="status"></p>
+    <div class="stat-grid" data-tiles></div>
+    <div class="stat-panels">
+      <div class="poster-card"><h2>Sign-ups, last 14 days</h2><div class="bars" data-bars></div></div>
+      <div class="poster-card"><h2>Busiest rooms, last 24 h</h2><ol class="stat-list" data-rooms></ol></div>
+      <div class="poster-card"><h2>Newest accounts</h2><ol class="stat-list" data-recent></ol></div>
+    </div>
+  </div>
+  <h2 class="mod-queue-h" hidden>Report queue</h2>
   <p class="form-msg" role="status"></p>
   <ol class="mod-list"></ol>
 </section>`;

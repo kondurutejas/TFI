@@ -11,6 +11,7 @@ import { preview } from './preview.js';
 import { ownerAccess } from './access.js';
 import * as V from './views.js';
 import { mountAccounts, publicUser, providers } from './accounts.js';
+import { createPresence } from './presence.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROD = process.env.NODE_ENV === 'production';
@@ -101,6 +102,8 @@ export function createApp(db = openDb(), accessOptions) {
   });
   app.use(ownerAccess(accessOptions));
   app.use(express.static(path.join(root, 'public'), { cacheControl: false }));
+  const presence = createPresence();
+  app.use(presence.track);
 
 
   app.get('/portraits/photos/:slug.:ext', (req, res, next) => {
@@ -298,6 +301,44 @@ export function createApp(db = openDb(), accessOptions) {
     next();
   };
   api.get('/mod/reports', modAuth, (req, res) => res.json({ reports: q.openReports.all() }));
+
+  // Owner stats: counts only. Never returns emails, passwords, ids or session data.
+  const count = (sql) => { const s = db.prepare(sql); return (...a) => s.get(...a).n; };
+  const IST = 19800; // seconds east of UTC, so days roll over at midnight in India
+  const stats = {
+    accounts: count('SELECT COUNT(*) n FROM users'),
+    google: count('SELECT COUNT(*) n FROM users WHERE google_sub IS NOT NULL'),
+    x: count('SELECT COUNT(*) n FROM users WHERE x_id IS NOT NULL'),
+    password: count('SELECT COUNT(*) n FROM users WHERE password_hash IS NOT NULL'),
+    newAccounts: count('SELECT COUNT(*) n FROM users WHERE created_at > ?'),
+    signedIn: count('SELECT COUNT(DISTINCT user_id) n FROM sessions WHERE expires_at > ?'),
+    signIns: count('SELECT COUNT(*) n FROM sessions WHERE created_at > ?'),
+    guests: count('SELECT COUNT(*) n FROM fans WHERE id NOT IN (SELECT fan_id FROM users)'),
+    posts: count('SELECT COUNT(*) n FROM messages WHERE deleted_at IS NULL AND hidden_at IS NULL'),
+    postsSince: count('SELECT COUNT(*) n FROM messages WHERE created_at > ?'),
+    postersSince: count('SELECT COUNT(DISTINCT fan_id) n FROM messages WHERE created_at > ?'),
+    votesToday: count('SELECT COUNT(*) n FROM votes WHERE poll_key = ?'),
+    openReports: count('SELECT COUNT(*) n FROM reports WHERE resolved_at IS NULL'),
+    perDay: db.prepare(`SELECT date(created_at / 1000 + ${IST}, 'unixepoch') AS day, COUNT(*) AS n FROM users
+                        WHERE created_at > ? GROUP BY day ORDER BY day`),
+    topRooms: db.prepare(`SELECT room, COUNT(*) AS n FROM messages WHERE created_at > ? AND deleted_at IS NULL AND hidden_at IS NULL
+                          GROUP BY room ORDER BY n DESC LIMIT 5`),
+    recent: db.prepare(`SELECT handle, display_name, created_at, google_sub IS NOT NULL AS g, x_id IS NOT NULL AS x
+                        FROM users ORDER BY id DESC LIMIT 10`),
+  };
+  api.get('/mod/stats', modAuth, (req, res) => {
+    const now = Date.now(), day = 86400_000;
+    res.json({
+      generatedAt: now,
+      online: presence.online(),
+      accounts: { total: stats.accounts(), google: stats.google(), x: stats.x(), password: stats.password(), new24h: stats.newAccounts(now - day), new7d: stats.newAccounts(now - 7 * day) },
+      signedIn: { now: stats.signedIn(now), signIns24h: stats.signIns(now - day) },
+      activity: { guests: stats.guests(), posts: stats.posts(), posts24h: stats.postsSince(now - day), posters24h: stats.postersSince(now - day), votesToday: stats.votesToday(todayPoll(now).key), openReports: stats.openReports() },
+      signupsPerDay: stats.perDay.all(now - 14 * day),
+      topRooms24h: stats.topRooms.all(now - day),
+      recentSignups: stats.recent.all().map(r => ({ handle: r.handle, name: r.display_name, at: r.created_at, via: r.g ? 'Google' : r.x ? 'X' : 'Email' })),
+    });
+  });
   api.post('/mod/messages/:id', modAuth, (req, res) => {
     const m = q.msg.get(Number(req.params.id) || 0);
     if (!m) return res.status(404).json({ error: 'Message not found.' });
@@ -440,7 +481,7 @@ export function createApp(db = openDb(), accessOptions) {
   });
 
   app.get('/guidelines', (req, res) => page(res, { title: 'Privacy & community guidelines — United TFI', path: '/guidelines', description: 'Challenge the take. Respect the fan. What United TFI stores and how deletion works.', body: V.guidelines() }));
-  app.get('/mod', (req, res) => page(res, { title: 'Moderator queue — United TFI', path: '/mod', description: 'Moderators only.', body: V.modPage() }));
+  app.get('/mod', (req, res) => page(res, { title: 'Owner dashboard — United TFI', path: '/mod', description: 'Moderators only.', body: V.modPage() }));
   app.get('/robots.txt', (req, res) => res.type('text').send('User-agent: *\nDisallow: /\n'));
 
   app.use((req, res) => page(res, { status: 404, title: 'Not found — United TFI', path: req.path, description: 'Page not found.', body: V.notFound() }));
