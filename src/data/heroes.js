@@ -110,7 +110,10 @@ export const DIRECTORY = [
 
 import fs from 'node:fs';
 const PHOTO_DIR = new URL('../../public/portraits/photos/', import.meta.url);
+// Film stills from news sites are not freely licensed, so these heroes use their drawn portraits.
+const DRAWN_ONLY = new Set(['mahesh-babu', 'prabhas', 'vijay-deverakonda']);
 const photoFor = (slug) => {
+  if (DRAWN_ONLY.has(slug)) return null;
   for (const ext of ['webp', 'jpg', 'png']) if (fs.existsSync(new URL(`${slug}.${ext}`, PHOTO_DIR))) return `/portraits/photos/${slug}.${ext}`;
   return null;
 };

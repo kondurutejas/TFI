@@ -1,7 +1,7 @@
 # Fly.io config for United TFI. App names are global: change `app` if "united-tfi" is taken,
 # and update BASE_URL to match.
 app = "united-tfi"
-primary_region = "bom"   # Mumbai, closest to most Telugu-speaking fans
+primary_region = "sin"   # Singapore: closest Fly region to India (Mumbai is no longer offered)
 
 [build]
   dockerfile = "Dockerfile"
@@ -12,6 +12,7 @@ primary_region = "bom"   # Mumbai, closest to most Telugu-speaking fans
   BASE_URL = "https://united-tfi.fly.dev"
   TRUST_PROXY = "1"
   DATABASE_PATH = "/data/united-tfi.db"
+  PUBLIC_SITE = "1"         # open to everyone; remove to require Cloudflare Access (owner only)
 
 # SQLite lives on this volume; it survives deploys and restarts.
 [mounts]

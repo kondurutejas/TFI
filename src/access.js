@@ -6,7 +6,10 @@ export function ownerAccess({
   audience = process.env.ACCESS_AUDIENCE,
   subject = process.env.ACCESS_OWNER_SUB,
   keys,
+  publicSite = process.env.PUBLIC_SITE === '1',
 } = {}) {
+  // Public mode: the whole site is open to everyone. Only an explicit PUBLIC_SITE=1 turns the owner lock off.
+  if (publicSite) return (req, res, next) => next();
   const configured = /^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer) && audience && subject;
   if (configured) keys ??= createRemoteJWKSet(new URL('/cdn-cgi/access/certs', issuer), { timeoutDuration: 2500 });
   let cached, validUntil = 0;

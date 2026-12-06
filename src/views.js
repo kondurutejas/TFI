@@ -324,11 +324,11 @@ export function guidelines() {
     <li>Fonts are loaded from Google Fonts, which receives your IP address when the page loads.</li>
   </ul>
   <h2>Who can see the rooms?</h2>
-  <p>Only the signed-in owner can open these rooms. Cloudflare Access verifies sign-in through the configured identity provider. The app checks the signed account ID before serving pages, photos or conversations. Browser fan aliases still identify posts and votes.</p>
+  <p>Anyone with the link can read the rooms and post, as a guest or with a free fan account. Posts show your fan alias or display name, never your email. The site asks search engines not to list it.</p>
   <h2>Deleting and ownership</h2>
   <p>You can delete any message you posted from the same browser. Deletion hides the message body from the room immediately. The database retains the original row and a deletion timestamp. If you clear your cookies or switch browsers you get a new identity, and you can no longer delete earlier posts from the old one — ask a moderator via the report button if you need one removed.</p>
   <h2>Image credits</h2>
-  <p>Film stills and Wikimedia Commons photographs are credited below. Images are cropped and tinted to each club's palette. Where no photo is present, the portrait is an original United TFI engraving.</p>
+  <p>Wikimedia Commons photographs are credited below. Images are cropped and tinted to each club's palette. Where no photo is present, the portrait is an original United TFI engraving.</p>
   <ul class="credits">${HEROES.filter(h => h.photo).map(h => PHOTOS[h.slug].source ? html`<li>${PHOTOS[h.slug].title}. Film still via <a href="${PHOTOS[h.slug].source}">${PHOTOS[h.slug].publisher}</a>.</li>` : html`<li>${h.name}: <a href="${photoPageUrl(PHOTOS[h.slug].title)}" target="_blank" rel="noopener noreferrer">${PHOTOS[h.slug].title}</a> — ${PHOTOS[h.slug].author}, ${PHOTOS[h.slug].license}</li>`)}</ul>
   <h2>Reporting</h2>
   <p>Every message has a Report button. Reports go to a private moderator queue; moderators can hide a message or dismiss the report. Reports are anonymous to other fans.</p>

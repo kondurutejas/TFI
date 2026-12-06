@@ -132,3 +132,17 @@ test('account writes need sign-in and the same-origin header', async () => {
   const res = await fetch(base + '/api/auth/signup', { method: 'POST', headers: { 'cf-access-jwt-assertion': auth.token, 'content-type': 'application/json' }, body: '{}' });
   assert.equal(res.status, 403);
 });
+
+test('public mode opens every page without an Access token; default stays closed', async () => {
+  const { ownerAccess } = await import('../src/access.js');
+  const express = (await import('express')).default;
+  const pub = express().use(ownerAccess({ publicSite: true })).get('/x', (q, r) => r.send('ok'));
+  const closed = express().use(ownerAccess({ publicSite: false })).get('/x', (q, r) => r.send('ok'));
+  for (const [app, want] of [[pub, 200], [closed, 503]]) {
+    const s = await new Promise(r => { const srv = app.listen(0, () => r(srv)); });
+    assert.equal((await fetch(`http://127.0.0.1:${s.address().port}/x`)).status, want);
+    s.close();
+  }
+  const page = await new Browser().req('/club/prabhas');
+  assert.match(page.body, /portraits\/prabhas\.svg/); assert.doesNotMatch(page.body, /photos\/prabhas/);
+});
