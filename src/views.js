@@ -45,6 +45,7 @@ ${bare ? '' : html`<header class="nav glass">
   <a class="brand" href="/">United <span>TFI</span></a>
   <button class="menu-toggle btn ghost" aria-expanded="false" aria-controls="site-nav" hidden>Menu</button>
   <nav id="site-nav" aria-label="Main">
+    <a href="/" ${path === '/' ? raw('aria-current="page"') : ''}>Home</a>
     <a href="/clubs">Clubs</a>
     <a href="/fight">Fight Club</a>
     <a href="/#daily">Daily Battle</a>
