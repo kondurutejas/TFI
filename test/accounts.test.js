@@ -231,3 +231,23 @@ test('the owner’s Google-verified account opens the dashboard without a token;
     assert.equal((await new Browser().req('/api/mod/stats')).status, 401);
   } finally { delete process.env.OWNER_EMAILS; }
 });
+
+test('hosting safety: no silent data loss on Render, and rate limits see each visitor', async () => {
+  process.env.RENDER = 'true';
+  try { assert.throws(() => openDb(), /TURSO_DATABASE_URL/); } finally { delete process.env.RENDER; }
+  process.env.TURSO_DATABASE_URL = 'libsql://example.test';
+  try { assert.throws(() => openDb(), /TURSO_AUTH_TOKEN/); } finally { delete process.env.TURSO_DATABASE_URL; }
+
+  resetLimits();
+  process.env.CLIENT_IP_HEADER = 'cf-connecting-ip';
+  const app = createApp(openDb(':memory:'), auth.options);
+  delete process.env.CLIENT_IP_HEADER;
+  const s = await new Promise(r => { const x = app.listen(0, () => r(x)); });
+  try {
+    const rename = (ip) => fetch(`http://127.0.0.1:${s.address().port}/api/me`, { method: 'POST', body: '{"alias":"Same Name"}',
+      headers: { 'cf-access-jwt-assertion': auth.token, 'content-type': 'application/json', 'x-utfi': '1', 'cf-connecting-ip': ip } }).then(r => r.status);
+    for (let i = 0; i < 5; i++) assert.equal(await rename('203.0.113.1'), 200);
+    assert.equal(await rename('203.0.113.1'), 429);
+    assert.equal(await rename('203.0.113.2'), 200); // a different visitor isn't blocked by the first
+  } finally { s.close(); }
+});

@@ -53,6 +53,9 @@ Private routes require all three Access settings in every environment.
 | `PORT` | `4321` | Port to listen on |
 | `BASE_URL` | `http://localhost:$PORT` | Public URL, used in links and share cards |
 | `DATABASE_PATH` | `data/united-tfi.db` | SQLite file location |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | *(unset)* | Keep the data in Turso. `DATABASE_PATH` then holds only a local copy |
+| `CLIENT_IP_HEADER` | *(unset)* | Header holding the visitor's IP. Only for hosts whose edge always overwrites it (`cf-connecting-ip` on Render) |
+| `OWNER_EMAILS` | *(unset)* | Comma-separated Google-verified emails that can open `/mod` without a token |
 | `MOD_TOKEN` | *(unset)* | Bearer token for the moderator queue. If unset, moderator API access is disabled |
 | `ACCESS_ISSUER` | required | Exact HTTPS Cloudflare Access team origin |
 | `ACCESS_AUDIENCE` | required | Access application audience tag |
@@ -84,6 +87,16 @@ test/              End-to-end API tests
 ```
 
 To add a hero, topic or poll, edit `src/data/heroes.js`. Rooms are derived from that file, so no database changes are needed.
+
+## Deploying to Render + Turso (free, no card)
+
+`render.yaml` describes the site. Render's free disk is wiped on every restart, so the data lives in a [Turso](https://turso.tech) database and the server keeps a local copy for fast reads.
+
+1. Create a Turso database and a read-write token.
+2. In Render, choose **New > Blueprint** and pick this repository. Fill in the values it asks for.
+3. Add `https://<your-site>.onrender.com/auth/google/callback` and `/auth/x/callback` to the Google and X apps.
+
+Free sites sleep after 15 quiet minutes and take about a minute to wake.
 
 ## Deploying to Fly.io
 

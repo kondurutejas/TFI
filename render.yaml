@@ -1,0 +1,34 @@
+# Render (free plan) + Turso (free plan). The disk here is wiped on every restart, so all data lives in Turso.
+# Render asks for each `sync: false` value once, when the service is first created. Never write them in this file.
+services:
+  - type: web
+    name: united-tfi
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /healthz
+    envVars:
+      - key: PUBLIC_SITE          # open to everyone, as on Fly
+        value: "1"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CLIENT_IP_HEADER     # Render sits behind Cloudflare, which sets this itself
+        value: cf-connecting-ip
+      - key: DATABASE_PATH        # local copy of the Turso database
+        value: /tmp/utfi-replica.db
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: X_CLIENT_ID
+        sync: false
+      - key: X_CLIENT_SECRET
+        sync: false
+      - key: OWNER_EMAILS
+        sync: false
+      - key: MOD_TOKEN
+        generateValue: true

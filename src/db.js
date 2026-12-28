@@ -1,16 +1,53 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATIONS_DIR = path.join(root, 'migrations');
 
-export function openDb(file = process.env.DATABASE_PATH || path.join(root, 'data', 'united-tfi.db')) {
+/** With no arguments, opens Turso when TURSO_DATABASE_URL is set and a plain SQLite file otherwise. */
+export function openDb(file) {
+  const url = process.env.TURSO_DATABASE_URL;
+  if (file === undefined && url) return openTurso(url, process.env.TURSO_AUTH_TOKEN);
+  // Render's free disk is wiped on every restart: refuse to start rather than quietly lose fans' posts.
+  if (file === undefined && process.env.RENDER) throw new Error('Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN: this host does not keep files.');
+  file ??= process.env.DATABASE_PATH || path.join(root, 'data', 'united-tfi.db');
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 100;');
   return db;
+}
+
+/** Turso holds the real data. Reads come from a local copy; writes go to Turso first, so a wiped disk loses nothing. */
+function openTurso(syncUrl, authToken) {
+  if (!authToken) throw new Error('TURSO_AUTH_TOKEN is missing.');
+  const Database = createRequire(import.meta.url)('libsql'); // same calls as node:sqlite; loaded only when used
+  const replica = process.env.DATABASE_PATH || path.join(root, 'data', 'replica.db');
+  fs.mkdirSync(path.dirname(replica), { recursive: true });
+  const db = new Database(replica, { syncUrl, authToken, syncPeriod: 60 }); // seconds; catches writes made during a deploy
+  db.sync();
+  return freshStatements(db);
+}
+
+/** libsql statements prepared before BEGIN don't join that transaction on a remote database, so prepare at each use. */
+export function freshStatements(db) {
+  return {
+    prepare: (sql) => ({
+      get: (...a) => db.prepare(sql).get(...a),
+      all: (...a) => db.prepare(sql).all(...a),
+      run: (...a) => db.prepare(sql).run(...a),
+    }),
+    exec(sql) {
+      try { db.exec(sql); }
+      catch (e) {
+        // a failed write already ended the transaction on the server; don't let ROLLBACK hide the real error
+        if (sql !== 'ROLLBACK' || !/no transaction is active/.test(e.message)) throw e;
+      }
+    },
+    close: () => db.close(),
+  };
 }
 
 /** Applies pending .sql files in migrations/ in filename order, each in a transaction. */

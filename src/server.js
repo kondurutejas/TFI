@@ -1,6 +1,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { openDb, migrate } from './db.js';
 import { HERO_BY_SLUG, TOPIC_BY_SLUG, ADDA_ROOMS, DAILY_POLLS, LIMITS, FEATURED } from './data/heroes.js';
@@ -16,7 +17,7 @@ import { createPresence } from './presence.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROD = process.env.NODE_ENV === 'production';
 const PORT = Number(process.env.PORT || 4321);
-const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+const BASE_URL = (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
 const MOD_TOKEN = process.env.MOD_TOKEN || '';
 const COOKIE = 'utfi_sid';
 
@@ -30,6 +31,13 @@ export function createApp(db = openDb(), accessOptions) {
   app.disable('x-powered-by');
   // trust exactly one proxy hop (Fly's edge) so X-Forwarded-For can't be spoofed to dodge rate limits
   app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : false);
+  // Some hosts (Render) put the visitor's address in a header their edge always overwrites. Only set this on such a host.
+  const ipHeader = process.env.CLIENT_IP_HEADER;
+  if (ipHeader) app.use((req, res, next) => {
+    const v = req.get(ipHeader);
+    if (v && isIP(v)) Object.defineProperty(req, 'ip', { value: v, configurable: true });
+    next();
+  });
 
   const q = {
     fan: db.prepare('SELECT id, alias FROM fans WHERE id = ?'),
