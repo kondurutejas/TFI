@@ -3,7 +3,7 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { HERO_BY_SLUG, LIMITS } from './data/heroes.js';
-import { hit } from './ratelimit.js';
+import { hit as localHit } from './ratelimit.js';
 
 const scrypt = promisify(crypto.scrypt);
 const AUTH_COOKIE = 'utfi_auth';
@@ -62,7 +62,7 @@ export function publicUser(u) {
   };
 }
 
-export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
+export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip, hit = localHit, shared }) {
   const q = {
     userBySession: db.prepare(`SELECT u.*, s.created_at AS session_created FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at > ?`),
     userById: db.prepare('SELECT * FROM users WHERE id = ?'),
@@ -91,7 +91,7 @@ export function mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip }) {
     delUser: db.prepare('DELETE FROM users WHERE id = ?'),
     delPosts: db.prepare('UPDATE messages SET deleted_at = ? WHERE fan_id = ? AND deleted_at IS NULL'),
   };
-  setInterval(() => q.purgeSessions.run(Date.now()), 3600_000).unref();
+  if (!shared) setInterval(() => q.purgeSessions.run(Date.now()), 3600_000).unref();
 
   const readCookie = (req, name) => new RegExp(`(?:^|;\\s*)${name}=([A-Za-z0-9_\\-.~]{1,600})(?:;|$)`).exec(req.headers.cookie || '')?.[1] ?? null;
   const cookieOpts = (maxAge, path = '/') => ({ httpOnly: true, sameSite: 'lax', secure: PROD, maxAge, path });

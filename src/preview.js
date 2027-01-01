@@ -1,10 +1,10 @@
-import { hit } from './ratelimit.js';
+import { hit as localHit } from './ratelimit.js';
 import { Worker } from 'node:worker_threads';
 
 // One renderer shares a cold result among callers. Other cold cards can retry.
 const cards = new Map();
 let pending;
-export function preview(key, spec) {
+export function preview(key, spec, hit = localHit) {
   if (cards.has(key)) return cards.get(key);
   if (pending) return pending.key === key ? pending.result : null;
   const limit = hit('preview-render', 12, 60000);

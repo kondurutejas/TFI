@@ -323,7 +323,7 @@ export function guidelines() {
   <ul>
     <li><b>A fan identity cookie.</b> The first time you set an alias, post, vote or report, your browser gets a random session cookie (<code>utfi_sid</code>). It is HttpOnly, SameSite=Lax and Secure on the live site. We store only a one-way hash of it — no name, email, phone or password.</li>
     <li><b>Your fan alias</b> (randomly assigned, changeable), your messages, which corner you backed, your daily-poll vote and any reports you file, each with a timestamp.</li>
-    <li>Your IP address is used briefly in memory for rate limiting and is not written to the database.</li>
+    <li>We use your IP address for rate limits and guest counts. Shared servers store keyed hashes, not raw IP addresses. Online counts cover five minutes. Expired entries are cleared during later traffic.</li>
     <li>Fonts are loaded from Google Fonts, which receives your IP address when the page loads.</li>
   </ul>
   <h2>Who can see the rooms?</h2>

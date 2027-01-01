@@ -70,3 +70,12 @@ export function migrate(db, log = () => {}) {
     }
   }
 }
+
+// Functions share the primary directly. Never open a local replica on Vercel.
+export function openRemote() {
+  const { TURSO_DATABASE_URL: url, TURSO_AUTH_TOKEN: authToken } = process.env;
+  if (!/^libsql:\/\/[a-z0-9.-]+\/?$/i.test(url) || !authToken)
+    throw new Error('A remote Turso URL and token are required.');
+  const Database = createRequire(import.meta.url)('libsql');
+  return freshStatements(new Database(url, { authToken }));
+}

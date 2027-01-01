@@ -6,18 +6,21 @@ import { fileURLToPath } from 'node:url';
 import { openDb, migrate } from './db.js';
 import { HERO_BY_SLUG, TOPIC_BY_SLUG, ADDA_ROOMS, DAILY_POLLS, LIMITS, FEATURED } from './data/heroes.js';
 import { parseRoom, parsePair, fightPath, sortPair } from './rooms.js';
-import { hit } from './ratelimit.js';
+import { sharedState } from './shared.js';
+import { hit as localHit } from './ratelimit.js';
 import { portraitSvg } from './portrait.js';
 import { preview } from './preview.js';
+import { passwordAccess } from './owner-password.js';
 import { ownerAccess } from './access.js';
 import * as V from './views.js';
 import { mountAccounts, publicUser, providers } from './accounts.js';
 import { createPresence } from './presence.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const PROD = process.env.NODE_ENV === 'production';
+const PROD = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
 const PORT = Number(process.env.PORT || 4321);
-const BASE_URL = (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+const vercelUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL && `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+export const BASE_URL = (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || vercelUrl || `http://localhost:${PORT}`).replace(/\/$/, '');
 const MOD_TOKEN = process.env.MOD_TOKEN || '';
 const COOKIE = 'utfi_sid';
 
@@ -25,8 +28,10 @@ const COOKIE = 'utfi_sid';
 const ownerEmails = () => new Set(String(process.env.OWNER_EMAILS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
 export const isOwner = (u) => !!u?.email && u.email_verified === 1 && ownerEmails().has(u.email);
 
-export function createApp(db = openDb(), accessOptions) {
-  migrate(db);
+export function createApp(db = openDb(), accessOptions, stateSecret) {
+  if (!stateSecret) migrate(db);
+  const shared = stateSecret && sharedState(db, stateSecret);
+  const hit = shared?.hit ?? localHit;
   const app = express();
   app.disable('x-powered-by');
   // trust exactly one proxy hop (Fly's edge) so X-Forwarded-For can't be spoofed to dodge rate limits
@@ -87,7 +92,7 @@ export function createApp(db = openDb(), accessOptions) {
     next();
   });
 
-  if (PROD) {
+  if (PROD && !shared) {
     let counts = {}, total = 0, duration = 0, slowest = 0;
     app.use((req, res, next) => {
       const start = performance.now();
@@ -112,10 +117,11 @@ export function createApp(db = openDb(), accessOptions) {
     res.once('close', () => { active--; });
     next();
   });
-  app.use(ownerAccess(accessOptions));
+  app.use(accessOptions?.digest
+    ? passwordAccess({ digest: accessOptions.digest, secret: stateSecret, origin: BASE_URL, hit })
+    : ownerAccess({ ...accessOptions, hit }));
   app.use(express.static(path.join(root, 'public'), { cacheControl: false }));
-  const presence = createPresence();
-  app.use(presence.track);
+  const presence = shared || createPresence();
 
 
   app.get('/portraits/photos/:slug.:ext', (req, res, next) => {
@@ -191,12 +197,12 @@ export function createApp(db = openDb(), accessOptions) {
   });
 
   // Only the last browser's feed per room is retained. Each write invalidates that room.
-  const feeds = new Map();
+  const feeds = shared ? undefined : new Map();
   api.get('/messages', (req, res) => {
     const room = parseRoom(req.query.room);
     if (!room) return res.status(404).json({ error: 'No such room.' });
     const f = fan(req, res, false);
-    const cached = feeds.get(room.key);
+    const cached = feeds?.get(room.key);
     if (cached && cached.fanId === f?.id && cached.alias === f?.alias && cached.until > Date.now()) {
       return res.type('json').send(cached.json);
     }
@@ -216,8 +222,8 @@ export function createApp(db = openDb(), accessOptions) {
         };
       });
     const json = JSON.stringify({ room: room.key, messages, me: f?.alias || null });
-    if (!cached && feeds.size >= 16) feeds.delete(feeds.keys().next().value);
-    feeds.set(room.key, { fanId: f?.id, alias: f?.alias, until: Date.now() + 4000, json });
+    if (feeds && !cached && feeds.size >= 16) feeds.delete(feeds.keys().next().value);
+    feeds?.set(room.key, { fanId: f?.id, alias: f?.alias, until: Date.now() + 4000, json });
     res.type('json').send(json);
   });
 
@@ -253,7 +259,7 @@ export function createApp(db = openDb(), accessOptions) {
       const r = hit(`${k}:${w}`, n, w); if (!r.ok) return limited(res, r);
     }
     const info = q.add.run(room.key, f.id, f.alias, body, side, parentId, Date.now(), requestId);
-    feeds.delete(room.key);
+    feeds?.delete(room.key);
     res.status(201).json({ id: Number(info.lastInsertRowid) });
   });
 
@@ -263,7 +269,7 @@ export function createApp(db = openDb(), accessOptions) {
     if (!m || m.deleted_at) return res.status(404).json({ error: 'Message not found.' });
     if (!f || m.fan_id !== f.id) return res.status(403).json({ error: 'You can only delete your own messages.' });
     q.del.run(Date.now(), m.id, f.id);
-    feeds.delete(m.room);
+    feeds?.delete(m.room);
     res.json({ ok: true });
   });
 
@@ -366,11 +372,12 @@ export function createApp(db = openDb(), accessOptions) {
       db.exec('ROLLBACK');
       throw err;
     }
-    feeds.delete(m.room);
+    feeds?.delete(m.room);
     res.json({ ok: true });
   });
 
-  mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip });
+  mountAccounts({ app, api, db, PROD, BASE_URL, limited, ip, hit, shared });
+  app.use(presence.track);
 
   app.use('/api', api);
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
@@ -383,7 +390,7 @@ export function createApp(db = openDb(), accessOptions) {
   });
   const sendPng = async (res, key, spec) => {
     try {
-      const png = await preview(key, spec);
+      const png = await preview(key, spec, hit);
       if (png?.retryAfter) return res.status(429).set('Retry-After', String(png.retryAfter)).send('Please try again shortly.');
       if (png) return res.type('image/png').send(png);
     } catch { /* The worker is released on failure so another request can retry. */ }

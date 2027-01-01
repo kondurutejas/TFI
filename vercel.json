@@ -1,0 +1,20 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "regions": [
+    "bom1"
+  ],
+  "buildCommand": "mkdir -p vercel-static && printf 'User-agent: *\\nDisallow: /\\n' > vercel-static/robots.txt",
+  "outputDirectory": "vercel-static",
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "{src/**,public/**,node_modules/libsql/**,node_modules/@neon-rs/load/**,node_modules/detect-libc/**,node_modules/@resvg/resvg-js/**,node_modules/@libsql/linux-*/**,node_modules/@resvg/resvg-js-linux-*/**}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api/index"
+    }
+  ]
+}

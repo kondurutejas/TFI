@@ -1,11 +1,12 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { hit } from './ratelimit.js';
+import { hit as localHit } from './ratelimit.js';
 
 export function ownerAccess({
   issuer = process.env.ACCESS_ISSUER,
   audience = process.env.ACCESS_AUDIENCE,
   subject = process.env.ACCESS_OWNER_SUB,
   keys,
+  hit = localHit,
   publicSite = process.env.PUBLIC_SITE === '1',
 } = {}) {
   // Public mode: the whole site is open to everyone. Only an explicit PUBLIC_SITE=1 turns the owner lock off.

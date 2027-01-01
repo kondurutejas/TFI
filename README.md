@@ -130,3 +130,7 @@ Use one Fly Machine with its mounted SQLite volume and one database connection. 
 Hero photos come from Wikimedia Commons under Creative Commons licences. Authors and licences are listed in `PHOTOS` in `src/data/heroes.js`, and `npm run fetch-photos` re-checks each licence before downloading.
 
 United TFI is an unofficial fan project and is not affiliated with any actor, studio or production house.
+
+## Vercel
+
+See [TFI deployment and data preservation](VERCEL.md) before linking or deploying.
